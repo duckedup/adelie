@@ -62,11 +62,11 @@ const PARTITION_SCHEMA = {
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['dir', 'scope', 'verify'],
+          required: ['dir', 'scope', 'ci_jobs'],
           properties: {
             dir: { type: 'string' },
             scope: { type: 'string', description: 'What changes here' },
-            verify: { type: 'array', items: { type: 'string' } },
+            ci_jobs: { type: 'array', items: { type: 'string' } },
           },
         },
       },
@@ -179,10 +179,10 @@ Propose how to split the implementation into directory-scoped units that can be 
 parallel without touching each other's files. Rules:
 - One unit owns one directory (or one file set); units in the same group MUST be file-disjoint.
 - Put a unit in a later group only when it genuinely depends on an earlier one's code.
-- Each unit's \`verify\` is the exact just recipes that cover it. Remember \`just ci\` does NOT
-  compile src/cli, src/server or src/bin — those need \`just ci-cli\`; the MCP surface needs
-  \`--features mcp\`. Never list \`just miri\`: CI's required Miri job covers codec/kernel
-  changes on the PR, and the interpreter is too slow for a unit's verify loop.
+- Each unit's \`ci_jobs\` names the \`.github/workflows/ci.yml\` jobs and steps that will cover it
+  (e.g. "test / default build", "clippy / lean", "Miri", "bench"). CI runs them; no unit runs a
+  lane locally. The lean steps compile no src/cli, src/server or src/mcp code; only the default
+  steps do, so a surface unit must name them.
 - Flag anything that must stay in ONE unit because splitting it would break the build.
 
 Then split what you do not know into two piles, because they are consumed differently.

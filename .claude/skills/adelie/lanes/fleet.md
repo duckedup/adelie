@@ -23,8 +23,8 @@ session has none of these problems.
 **Workers do not build.** The one place agents belong is *inside* a peer's own
 `implement.workflow.js` fan-out. A worker owns one slice and its worktree does not contain the
 others, so a green lane there proves nothing and a red one is usually a sibling's missing
-half. The peer runs the lanes once, against the merged tree. N workers cost N patches, not N
-cold Rust builds.
+half. CI runs the jobs once, against the pushed tree. N workers cost N patches, not N cold
+Rust builds.
 
 **A peer may be forbidden from fanning out at all.** Sessions can carry standing user-level
 instructions — "no `Agent`, no `Workflow` unless I ask" is a real one. **You cannot lift that**,

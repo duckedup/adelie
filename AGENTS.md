@@ -79,11 +79,16 @@ A bug you find while working is fixed in the same PR, not filed for later (D0010
 
 ## Build & test
 
+**Scoped tests locally, suites in CI.** Agents run the tests that cover their change by name
+(`cargo test [--features <f>] <filter>`), never a lane or the whole suite: push, and watch the PR's
+checks (`.github/workflows/ci.yml`). The recipes below are what CI runs, and what a human may run
+by hand:
+
 ```bash
 just ci        # fmt-check + clippy (-D warnings) + test, lean library build
 just test      # tests, lean library build (--no-default-features)
 just lint      # clippy only        just fmt   # format
-just ci-full   # also the default build (CLI, MCP, HTTP): run it for surface code
+just ci-full   # also the default build (CLI, MCP, HTTP)
 just miri      # UB check (nightly)
 ```
 
@@ -107,13 +112,14 @@ Rust 1.100, pinned in `rust-toolchain.toml`. Edition 2024. `#![deny(unsafe_code)
 Work is not complete until both pushes succeed:
 
 1. Fix the bugs you found (D0010); file issues only for new work; close finished work.
-2. Run the quality gates for what changed.
-3. Push both:
+2. Push both:
    ```bash
    bd dolt push
    git pull --rebase && git push
    git status                   # must show "up to date with origin"
    ```
+3. Watch the PR's checks until they are green, and fix what goes red. CI runs the quality gates;
+   locally, run only the tests scoped to your change.
 
 ## Non-interactive shell commands
 

@@ -40,7 +40,9 @@ open `lanes/<name>.md` and follow it.
 | `review` | `lanes/review.md` |
 | `ship` | `lanes/ship.md` |
 | `fleet` | `lanes/fleet.md` |
-| anything else | **Full pipeline**: `lanes/spec.md` → scope gate → plan gate → `lanes/implement.md` → `lanes/review.md` → `lanes/ship.md` (never ask; see Ship) |
+| `fix-ci` | `lanes/fix-ci.md`: make the branch's PR green (Ship's checks watch runs it too) |
+| `address-feedback` | `lanes/address-feedback.md`: work the PR's review threads (Ship's PR watch runs it too) |
+| anything else | **Full pipeline**: `lanes/spec.md` → scope gate → architect review → plan gate → `lanes/implement.md` → `lanes/review.md` → `lanes/ship.md` → CI watch (**Fix CI**) → PR watch (**Address feedback**) → merge (never ask; see Ship) |
 
 Paths are relative to `.claude/skills/adelie/`. The rest of `$ARGUMENTS` is the target: an
 issue number (`#42`), **several issue numbers**, a PR number (review only), a path, or a
@@ -107,6 +109,9 @@ blocked. `lanes/spec.md` step 4 has the reasoning and the naming.
   the main thread so one context has seen the whole change. The two sweep lanes invert only
   the first half: their scanners are opus, because judging what is genuinely duplicated or
   genuinely hot is the hard part and implementing the answer is not.
+- The `overbearing-architect` (`.claude/agents/`, opus, read-only) challenges a plan's design
+  before the plan gate (`lanes/spec.md` step 5). It advises; you revise the blueprints, and
+  anything that would overturn a user's answer goes back to the user.
 - `adelie-check` is the source of truth for lanes, laws and dispatch safety. If it is wrong, fix
   the checker and its selftest — do not work around it in prose.
 - **Assert the behaviour, not that the machinery ran.** The rule below is reactive: it catches a
@@ -133,14 +138,25 @@ blocked. `lanes/spec.md` step 4 has the reasoning and the naming.
   reads it, each of which is being graded against it. So construct the counterfactual for each
   criterion *before* the scope gate, and when one has no failing mode say so, fix the ticket,
   and ship the criterion that does.
-- **Verification is CI's job, not this session's.** Do not run `just ci`, `just ci-cli`,
-  `test-e2e` or Miri locally. `adelie-check lanes` is a coverage map — which CI
-  jobs touch which files — not a list of commands. **Ship** pushes, watches the checks, and
-  fixes what goes red. Two exceptions, both narrow: `adelie-check laws`, which CI does not run,
-  and a fails-without-fix counterfactual, which is one targeted test on a **committed** tree.
-  The reason is that a local run is evidence only about a tree nobody was writing to, and this
-  pipeline writes constantly — merging patches, reverting a file to mutate it, formatting. A
-  lane overlapping any of that can hang or go red for something nowhere in the diff, and the
-  debugging is a detour into a machine-local artefact. A clean checkout is CI's whole point.
+- **Scoped tests are yours; suites and lanes are CI's.**
+  - **Run the tests that cover your change:** `cargo test [--features <f>] <filter>`, naming the
+    tests you wrote or the module you touched. That is how you see a regression test go red
+    without its fix, how a criterion is demonstrated, and how a red CI failure is reproduced.
+  - **Never run a lane or the whole suite:** no `just ci`, `just test`, `just ci-full`,
+    `just miri`, unfiltered `cargo test`, or workspace-wide clippy. No agent this skill spawns runs
+    one either. CI runs them on a clean checkout with every feature, once.
+  - **`adelie-check lanes` is a coverage map** (which CI jobs touch which files), not a list of
+    commands.
+  - **Run a scoped test on a committed tree, or in your own worktree,** never while patches are
+    being applied. A run that overlaps a write is evidence about a tree nobody has.
+
+  Running a whole suite locally proves something about one machine's features and cache, costs
+  minutes per round, and a hang or a red result for something nowhere in the diff is a detour into
+  a machine-local artefact. `adelie-check laws` and `cargo fmt` run no tests and are always fine.
+- **The user's voice is theirs.** Never post prose to a PR thread, or a PR comment
+  on your own initiative: it goes out under the user's name. Reactions and resolving a thread need
+  no permission. Everything else is reported in chat, and a reply that genuinely needs words is
+  asked first, with one `AskUserQuestion` quoting the draft verbatim. A PR body and commit messages
+  written at **Ship** are outside this rule.
 - Peers get worktrees under `.claude/worktrees/`, never a shared tree and never a fresh clone.
   Prune them when the ticket ships.

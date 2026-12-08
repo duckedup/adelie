@@ -49,13 +49,13 @@ dependency that costs build time (D0004), a non-additive on-disk format change.
    `deferred` and `design_changes` as their own beads carrying sites, evidence and the measured
    or estimated win. A perf idea nobody filed is one somebody re-derives next quarter.
    Then branch per SKILL.md preflight step 4.
-5. **You write the blueprints** — `lanes/spec.md` step 3 governs the format. Every sub-blueprint
+5. **You write the blueprints** — `lanes/spec.md` step 4 governs the format. Every sub-blueprint
    in this lane also carries, in its acceptance criteria:
    - **the benchmark command and the control number from step 1**, and the delta that would
      count as success. "Faster" is not an acceptance criterion; "p95 at n=100k, dim=768, from
      X ms to under Y ms, shown by `just bench-quant n=100000 dim=768`" is.
    - the invariant that results do not move, and which existing test proves it.
-6. **The plan gate.** `lanes/spec.md` step 4, unchanged.
+6. **The architect review and the plan gate.** `lanes/spec.md` steps 5 and 6, unchanged.
 7. **Implement** — `lanes/implement.md`, unchanged. Its step 5 (fails-without-fix) has a direct
    analogue here that you owe at step 8, so read it as written and apply it there instead.
 8. **Re-measure, alone, and compare.** Re-run exactly step 1's commands on the merged tree,

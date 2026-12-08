@@ -1,0 +1,88 @@
+#!/usr/bin/env sh
+# adelie-watch: wait on a PR and print exactly one line, then exit. Run it in the background
+# (Bash run_in_background, or a Monitor) so the line arrives as one notification.
+#
+#   adelie-watch checks <pr>   wait for the head commit's checks to settle
+#   adelie-watch pr <pr>       wait for review activity, a merge or a close
+#
+# The first word of the line is the signal:
+#   CHECKS_GREEN               every check concluded and none failed
+#   CHECKS_FAILED <names>      the checks concluded and these failed
+#   REVIEW_ACTIVITY <n>        n new reviews or comments since the watch started
+#   PR_MERGED | PR_CLOSED      the PR left the open state
+#   WATCHING                   nothing settled before the limit; re-arm to keep waiting
+#   WATCH_ERROR <why>          gh failed three times in a row, or bad usage
+#
+# ADELIE_WATCH_INTERVAL (seconds, default 30) and ADELIE_WATCH_MAX (seconds; default 1740
+# for checks, 604800 for pr) tune the poll.
+set -u
+
+mode=${1:-}
+pr=${2:-}
+interval=${ADELIE_WATCH_INTERVAL:-30}
+
+case $mode in
+  checks) max=${ADELIE_WATCH_MAX:-1740} ;;
+  pr) max=${ADELIE_WATCH_MAX:-604800} ;;
+  *) echo "WATCH_ERROR usage: adelie-watch checks|pr <pr>"; exit 2 ;;
+esac
+[ -n "$pr" ] || { echo "WATCH_ERROR usage: adelie-watch $mode <pr>"; exit 2; }
+
+errors=0
+
+# The rollup of the head commit only: a push resets it to empty, so "no checks yet" waits.
+# A check run is pending until its status is COMPLETED; a status context, while its state is
+# PENDING or EXPECTED.
+ROLLUP_Q='"\(.state) \([.statusCheckRollup[] | select((.status // "COMPLETED") != "COMPLETED" or ((.state // "") as $s | ["PENDING","EXPECTED"] | index($s)))] | length) \(.statusCheckRollup | length) \([.statusCheckRollup[] | select((.conclusion // .state // "") as $c | ["FAILURE","TIMED_OUT","CANCELLED","ACTION_REQUIRED","STARTUP_FAILURE","ERROR"] | index($c)) | (.name // .context)] | join(","))"'
+ACTIVITY_Q='"\(.state) \((.reviews | length) + (.comments | length))"'
+
+closed() {
+  case $1 in
+    MERGED) echo "PR_MERGED #$pr"; exit 0 ;;
+    CLOSED) echo "PR_CLOSED #$pr"; exit 0 ;;
+  esac
+}
+
+start=$(date +%s)
+baseline=
+
+while :; do
+  if [ "$mode" = checks ]; then
+    if line=$(gh pr view "$pr" --json state,statusCheckRollup -q "$ROLLUP_Q" 2>/dev/null); then
+      errors=0
+      # shellcheck disable=SC2086
+      set -- $line
+      closed "$1"
+      pending=$2 total=$3 failed=${4:-}
+      if [ "$total" -gt 0 ] && [ "$pending" -eq 0 ]; then
+        if [ -n "$failed" ]; then echo "CHECKS_FAILED #$pr $failed"; else echo "CHECKS_GREEN #$pr ($total checks)"; fi
+        exit 0
+      fi
+    else
+      errors=$((errors + 1))
+    fi
+  else
+    if line=$(gh pr view "$pr" --json state,reviews,comments -q "$ACTIVITY_Q" 2>/dev/null); then
+      errors=0
+      # shellcheck disable=SC2086
+      set -- $line
+      closed "$1"
+      [ -n "$baseline" ] || baseline=$2
+      if [ "$2" -gt "$baseline" ]; then
+        echo "REVIEW_ACTIVITY #$pr $(($2 - baseline))"
+        exit 0
+      fi
+    else
+      errors=$((errors + 1))
+    fi
+  fi
+  if [ "$errors" -ge 3 ]; then
+    echo "WATCH_ERROR PR #$pr: gh failed three times in a row"
+    exit 1
+  fi
+  if [ $(($(date +%s) - start)) -ge "$max" ]; then
+    echo "WATCHING #$pr ($mode, ${max}s with no change)"
+    exit 0
+  fi
+  sleep "$interval"
+done

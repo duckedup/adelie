@@ -40,18 +40,17 @@ crate is quarantined. \`just ci\` compiles the LEAN LIBRARY ONLY — it does not
 src/server, src/mcp, the benchmarks or the e2e suite, which is why a caller living in one of
 those is the one nobody notices.`
 
-// Found in nidus (nidus-jni): every agent here shares ONE checkout with the coordinator, which may be
-// running the verification lanes right now. A temporary edit that is reverted still fails
-// that run and leaves nothing behind to diagnose it by.
-const NO_MUTATION = `YOU SHARE ONE CHECKOUT with the coordinator, which may be running \`just ci\`, \`just miri\`,
-the e2e binary or a benchmark right now. Never write a tracked file in it — not even
-temporarily and reverted. A skeptic once added a \`#[test]\`, ran it and reverted it; the
-concurrent lane failed on a test attributable to nothing anybody had changed, and by the time
-someone looked the file was byte-identical to HEAD again.
+// Scoped tests yes, suites and lanes no (SKILL.md). Every agent here shares ONE checkout with the
+// coordinator: in nidus (nidus-jni) a skeptic added a \`#[test]\`, ran it and reverted it, and a
+// concurrent run failed on nothing anybody had changed.
+const NO_MUTATION = `YOU SHARE ONE CHECKOUT with the coordinator. Never write a tracked file in it, not even
+temporarily and reverted.
 
-Fine here: reading anything, \`cargo check\`/\`cargo test\`/\`cargo clippy\` of the code AS IT
-STANDS, and \`gh\`/\`bd\`/\`git\`/\`rg\` queries. To run MODIFIED code, cut your own worktree
-(\`git worktree add /tmp/sw-<unique> HEAD\`), work there, and remove it when done.`
+Fine here: reading anything; \`gh\`/\`bd\`/\`git\`/\`rg\` queries; and SCOPED tests of the code as it
+stands (\`cargo test [--features <f>] <filter>\`). Never a lane, Miri or the whole suite: CI runs
+those. To run MODIFIED code, or to measure in the optimize lane (\`cargo build --timings\`, a
+benchmark), cut your own worktree (\`git worktree add /tmp/sw-<unique> HEAD\`), work there, and
+remove it when done.`
 
 // What a sweep may never quietly trade away. Both modes get this: the whole point of both
 // lanes is that they are not allowed to change what adelie does.
@@ -317,11 +316,11 @@ const PARTITION_SCHEMA = {
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['dir', 'scope', 'verify'],
+          required: ['dir', 'scope', 'ci_jobs'],
           properties: {
             dir: { type: 'string' },
             scope: { type: 'string', description: 'What changes here' },
-            verify: { type: 'array', items: { type: 'string' } },
+            ci_jobs: { type: 'array', items: { type: 'string' } },
           },
         },
       },
@@ -564,10 +563,9 @@ Your job is to turn this into ONE PR's worth of work, and to say clearly what is
    Put a unit in a later group only when it genuinely needs an earlier group's code to exist —
    for this kind of work that is usually "introduce the shared helper" then "move the callers
    onto it", and getting that order wrong is the main way a sweep breaks the build.
-3. **Each unit's \`verify\` is the exact just recipes that cover it.** \`just ci\` does NOT
-   compile src/cli, src/server or src/mcp — name the feature each needs; the e2e suite has its
-   own lane. Never list \`just miri\`:
-   CI's required Miri job covers codec and kernel changes on the PR.${mode === 'optimize' ? `
+3. **Each unit's \`ci_jobs\` names the \`.github/workflows/ci.yml\` jobs and steps that cover it.**
+   CI runs them; no unit runs a lane locally. The lean steps compile no src/cli, src/server
+   or src/mcp code; only the default steps do, so a unit touching those must name them.${mode === 'optimize' ? `
    For this mode also name the benchmark that proves each unit's win, separately from the
    correctness lanes. A unit with no benchmark is a unit whose win nobody can confirm.` : ''}
 4. **Split what you do not know into two piles.** \`scope_questions\` are forks the developer

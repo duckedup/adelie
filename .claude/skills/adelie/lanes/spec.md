@@ -51,12 +51,48 @@
      patterns to mirror (path + line range + snippet, so the agent never re-explores), the
      test pattern for that area, acceptance criteria, the CI jobs that cover it, and a scope
      boundary naming the files it may NOT touch.
-5. **The plan gate.** One `AskUserQuestion`: what you are about to build in 2–3 sentences, the
-   unit list, and the file create/modify/remove count. Options: approve / refine (they edit,
+5. **The architect review.** The `overbearing-architect` agent (`.claude/agents/`) reviews the
+   blueprints, and you revise them, before the user reads them. That way the gate shows a plan
+   that has already been challenged on its design, not one with the challenge attached.
+
+   **Run it when the plan changes adelie's shape.** Any one of these counts:
+   - a new or changed on-disk record, manifest field, file kind, or anything GC must learn about
+   - a new statement, a `pub` API item, a surface command, an MCP tool, or a new flag
+   - a new module, trait, engine, background thread or lock
+   - a new dependency, or a change to a feature gate
+   - something that contradicts or supersedes a `D####`
+   - a change that touches more than one layer (`storage`/`exec`/`sql`/surfaces)
+
+   **Skip it** when none of those hold. That is usually a bug fix inside the existing shape, or
+   a docs or tooling change. Decide from the blueprints' file lists, not the ticket's type: a
+   "bug" that adds a manifest field gets the review.
+
+   **Brief it with the plan, not your opinion of it.** Make one foreground `Agent` call with
+   `subagent_type: overbearing-architect`. Give it the ticket id, the root blueprint and every
+   sub-blueprint by path, and the scope-gate questions with the user's answers. A decision the
+   user made counts as a stated reason, so the architect argues with it only if it breaks a
+   commitment. Ask for a plan review in its standard output.
+
+   **Revise.** Handle every finding, blocking and nit:
+   1. **Agree:** change the blueprints.
+   2. **Disagree:** keep the blueprint and write down why. A reason is code, a requirement or a
+      `D####`, not a preference.
+   3. **It would overturn a scope-gate answer:** do not change the blueprint. Carry the finding
+      into the plan gate as a decision for the user.
+
+   Record the outcome in the root blueprint under `## Architect review`: the verdict, then one
+   line per finding (`F1 applied: …`, `F2 declined: …`, `F3 for the user: …`). A skipped review
+   gets the section too, with the reason, so a reviewer can check the skip.
+
+   The review is one pass. The architect does not re-review the revision; the user does that at
+   the gate.
+6. **The plan gate.** One `AskUserQuestion`: what you are about to build in 2–3 sentences, the
+   unit list, the file create/modify/remove count, and the architect's verdict with every
+   finding still left for the user. Options: approve / refine (they edit,
    then re-ask) / reject (delete the blueprints, stop). Scope was settled at step 3 — do not
-   re-ask it here. Carry a decision into this gate only if writing the blueprints surfaced a
-   fork the research did not; small reversible details belong in the blueprint's open
-   questions instead.
+   re-ask it here. Carry a decision into this gate only if writing the blueprints or the
+   architect review surfaced a fork the research did not; small reversible details belong in the
+   blueprint's open questions instead.
 
 **Do not implement anything until the user picks approve.**
 
