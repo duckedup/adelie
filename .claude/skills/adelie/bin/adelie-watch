@@ -14,7 +14,8 @@
 #   WATCH_ERROR <why>          gh failed three times in a row, or bad usage
 #
 # ADELIE_WATCH_INTERVAL (seconds, default 30) and ADELIE_WATCH_MAX (seconds; default 1740
-# for checks, 604800 for pr) tune the poll.
+# for checks, 604800 for pr) tune the poll. ADELIE_WATCH_SHA names the commit whose checks
+# count; by default it is local HEAD when the checkout is on the PR's branch.
 set -u
 
 mode=${1:-}
@@ -33,7 +34,7 @@ errors=0
 # The rollup of the head commit only: a push resets it to empty, so "no checks yet" waits.
 # A check run is pending until its status is COMPLETED; a status context, while its state is
 # PENDING or EXPECTED.
-ROLLUP_Q='"\(.state) \([.statusCheckRollup[] | select((.status // "COMPLETED") != "COMPLETED" or ((.state // "") as $s | ["PENDING","EXPECTED"] | index($s)))] | length) \(.statusCheckRollup | length) \([.statusCheckRollup[] | select((.conclusion // .state // "") as $c | ["FAILURE","TIMED_OUT","CANCELLED","ACTION_REQUIRED","STARTUP_FAILURE","ERROR"] | index($c)) | (.name // .context)] | join(","))"'
+ROLLUP_Q='"\(.state) \(.headRefOid) \([.statusCheckRollup[] | select((.status // "COMPLETED") != "COMPLETED" or ((.state // "") as $s | ["PENDING","EXPECTED"] | index($s)))] | length) \(.statusCheckRollup | length) \([.statusCheckRollup[] | select((.conclusion // .state // "") as $c | ["FAILURE","TIMED_OUT","CANCELLED","ACTION_REQUIRED","STARTUP_FAILURE","ERROR"] | index($c)) | (.name // .context)] | join(","))"'
 ACTIVITY_Q='"\(.state) \((.reviews | length) + (.comments | length))"'
 
 closed() {
@@ -46,6 +47,15 @@ closed() {
 start=$(date +%s)
 baseline=
 
+# Right after a push, GitHub still reports the old head's finished rollup for a few seconds:
+# without this the watch hands back the previous run's verdict (found in adelie-6o1.1, #25).
+want=${ADELIE_WATCH_SHA:-}
+if [ -z "$want" ] && [ "$mode" = checks ]; then
+  branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+  head_ref=$(gh pr view "$pr" --json headRefName -q .headRefName 2>/dev/null || true)
+  [ -n "$branch" ] && [ "$branch" = "$head_ref" ] && want=$(git rev-parse HEAD)
+fi
+
 while :; do
   if [ "$mode" = checks ]; then
     if line=$(gh pr view "$pr" --json state,statusCheckRollup -q "$ROLLUP_Q" 2>/dev/null); then
@@ -53,8 +63,8 @@ while :; do
       # shellcheck disable=SC2086
       set -- $line
       closed "$1"
-      pending=$2 total=$3 failed=${4:-}
-      if [ "$total" -gt 0 ] && [ "$pending" -eq 0 ]; then
+      oid=$2 pending=$3 total=$4 failed=${5:-}
+      if { [ -z "$want" ] || [ "$oid" = "$want" ]; } && [ "$total" -gt 0 ] && [ "$pending" -eq 0 ]; then
         if [ -n "$failed" ]; then echo "CHECKS_FAILED #$pr $failed"; else echo "CHECKS_GREEN #$pr ($total checks)"; fi
         exit 0
       fi
