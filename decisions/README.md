@@ -22,3 +22,5 @@ rule, why it exists, and the evidence.
 | [D0015](0015-query-execution-as-built.md) | Query execution is a pure library engine in `src/exec` driven by a physical `Plan`, with storage behind `TableSource`; aggregate partial states and encodings are frozen |
 | [D0016](0016-sql-front-end-as-built.md) | SQL is a hand-rolled lexer/parser, a binder addressing columns by name until the final lowering, a rule-based planner with no cost model, and a statement executor over `Store` |
 | [D0017](0017-surfaces-as-built.md) | CLI, MCP and HTTP use widely used crates behind optional features; one SQL path, read-only by default over a lock-free `Reader` |
+| [D0018](0018-transactions-as-built.md) | A transaction has a private buffer and working manifest and commits once; it loses only to a destructive change to a touched table, or to appends on a table it DELETEd from |
+| [D0019](0019-migrations-work-like-sqlx.md) | Versioned migrations follow sqlx; the ledger grows additively with a hand-rolled SHA-384 checksum |

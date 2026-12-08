@@ -54,6 +54,18 @@ pub enum Error {
         name: String,
         source: Box<dyn std::error::Error + Send + Sync>,
     },
+    /// `Txn::commit`: a table the transaction touched changed since `BEGIN`, or its DDL no longer
+    /// applies. Distinct from `manifest::Error::Conflict`, which also means "already exists".
+    TxnConflict {
+        table: String,
+        detail: String,
+    },
+    /// `Txn::write`: the buffered rows of all open transactions would pass `txn_max_bytes`.
+    TxnBudgetExceeded {
+        limit: usize,
+        used: usize,
+        requested: usize,
+    },
     /// A query (`View::scan`/`View::query`) failed in the executor rather than in storage
     /// itself.
     Exec(crate::exec::ExecError),
@@ -98,6 +110,17 @@ impl fmt::Display for Error {
             }
             Error::MigrationFailed { name, source } => write!(f, "migration {name}: {source}"),
             Error::Exec(e) => write!(f, "query: {e}"),
+            Error::TxnConflict { table, detail } => {
+                write!(f, "table {table}: transaction conflict: {detail}")
+            }
+            Error::TxnBudgetExceeded {
+                limit,
+                used,
+                requested,
+            } => write!(
+                f,
+                "transaction buffer limit exceeded: {requested} bytes requested with {used} of {limit} in use (StoreOptions::txn_max_bytes)"
+            ),
         }
     }
 }

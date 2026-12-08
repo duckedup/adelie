@@ -215,6 +215,31 @@ fn writes_need_allow_writes() {
     assert_eq!(c.count("t"), 501);
 }
 
+/// Fails if a BEGIN script runs without `--allow-writes`, or with it commits only some tables.
+#[test]
+#[cfg_attr(miri, ignore)] // spawns the adelie binary
+fn transaction_scripts_need_allow_writes() {
+    let dir = store("mcp-txn");
+    {
+        let store = Store::open(&dir, StoreOptions::default()).unwrap();
+        execute(&store, "CREATE TABLE u (id BIGINT)").unwrap();
+        store.close().unwrap();
+    }
+    let script = "BEGIN; INSERT INTO t VALUES (1000, 1); INSERT INTO u VALUES (1); COMMIT";
+    {
+        let mut c = Client::start(&dir, &[]);
+        let (is_error, text) = c.call("sql", json!({ "query": script }));
+        assert!(is_error, "{text}");
+        assert!(text.contains("--allow-writes"), "{text}");
+        assert_eq!(c.count("t"), 500);
+    }
+    let mut c = Client::start(&dir, &["--allow-writes"]);
+    let (is_error, text) = c.call("sql", json!({ "query": script }));
+    assert!(!is_error, "{text}");
+    assert_eq!(c.count("t"), 501);
+    assert_eq!(c.count("u"), 1);
+}
+
 /// Fails if an unknown table does not name the near one, or `present_fraction` is not
 /// `non_null / rows` (half of `v` is NULL, so 0.5).
 #[test]

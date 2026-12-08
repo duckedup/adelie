@@ -251,6 +251,34 @@ fn acknowledged_write_survives_sigkill() {
     assert_eq!(count(&store), 4);
 }
 
+/// Fails if `/query` runs a two-table BEGIN..COMMIT script as anything but one commit, or if
+/// a statement that fails inside the transaction (a CREATE of an existing table) is not a 400
+/// that leaves the earlier INSERT unpublished.
+#[test]
+#[cfg_attr(miri, ignore)] // spawns the adelie binary
+fn query_commits_a_two_table_transaction_and_a_failed_one_publishes_nothing() {
+    let dir = fixture("serve-txn");
+    let server = Server::start(&dir, &["--allow-writes"]);
+    let (status, body) = server.query("CREATE TABLE u (id BIGINT)");
+    assert_eq!(status, 200, "{body}");
+    let (status, body) =
+        server.query("BEGIN; INSERT INTO t VALUES (10); INSERT INTO u VALUES (20); COMMIT");
+    assert_eq!(status, 200, "{body}");
+    for (table, want) in [("t", 4), ("u", 1)] {
+        let (status, body) = server.query(&format!("SELECT count(*) FROM {table}"));
+        assert_eq!(status, 200, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["rows"][0][0], want, "{table}: {body}");
+    }
+
+    let (status, body) =
+        server.query("BEGIN; INSERT INTO t VALUES (11); CREATE TABLE u (id BIGINT); COMMIT");
+    assert_eq!(status, 400, "{body}");
+    let (_, body) = server.query("SELECT count(*) FROM t");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rows"][0][0], 4, "{body}");
+}
+
 /// Fails if `adelie sql` cannot read while `serve --allow-writes` holds the writer lock.
 #[test]
 #[cfg_attr(miri, ignore)] // spawns the adelie binary

@@ -246,7 +246,7 @@ impl<'a> TableScan<'a> {
 
 /// `OR` over every tombstone's `AND` of its predicates; `None` means nothing to delete. A NULL
 /// comparison is never true (SQL), so it never marks a row deleted.
-fn tombstone_keep_mask(
+pub(crate) fn tombstone_keep_mask(
     tombstones: &[&Tombstone],
     full: &Batch,
     schema: &[SchemaField],

@@ -20,11 +20,12 @@ mod query;
 mod read;
 mod scan;
 pub mod segment;
+mod txn;
 
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -43,6 +44,7 @@ pub use error::Error;
 pub use ledger::{MigrateMode, PendingMigration};
 pub use manifest::{Alter, AlterPlan, Job, MigrationRecord, RetireReason, Retired, TableSpec};
 pub use migrate::JobStatus;
+pub use txn::Txn;
 
 /// `Store::open` defaults and the compaction/GC policy (SPEC §6, §18).
 #[derive(Debug, Clone)]
@@ -60,6 +62,8 @@ pub struct StoreOptions {
     pub job_step_segments: usize,
     /// A job swaps once at most this many source segments remain uncarried (SPEC §19 step 3).
     pub job_swap_gap: usize,
+    /// Bytes every open `Txn` may buffer in total; a write past it is `TxnBudgetExceeded`.
+    pub txn_max_bytes: usize,
 }
 
 impl Default for StoreOptions {
@@ -75,6 +79,7 @@ impl Default for StoreOptions {
             retain_definitions: Duration::from_secs(24 * 60 * 60),
             job_step_segments: 16,
             job_swap_gap: 4,
+            txn_max_bytes: 256 * 1024 * 1024,
         }
     }
 }
@@ -96,6 +101,13 @@ struct Shared {
     /// has recorded yet. Another process can't reach this store: it holds `dir/lock`.
     ledger: Mutex<()>,
     next_id: AtomicU64,
+    /// Bytes buffered by open transactions, charged against `opts.txn_max_bytes`.
+    txn_bytes: AtomicUsize,
+    /// Per table, the version of the last destructive publish (`txn::changed_tables`). In
+    /// memory only: no transaction outlives a restart. Written under `state`.
+    changed: Mutex<BTreeMap<TableName, u64>>,
+    /// Base versions of open transactions, refcounted; prunes `changed`.
+    txn_bases: Mutex<BTreeMap<u64, usize>>,
 }
 
 /// The write buffer plus the manifest snapshot writers and readers see.
@@ -123,21 +135,52 @@ impl Shared {
         edits_for: impl FnOnce(u64) -> Vec<Edit>,
         clear_in_flight: &[TableName],
     ) -> Result<u64, Error> {
+        let version = self.commit_with(|_, v| Ok(Some(edits_for(v))), clear_in_flight)?;
+        Ok(version.expect("an infallible plan always yields edits"))
+    }
+
+    /// `commit` with a plan that sees the manifest it applies to and may fail, or return `None`
+    /// to back off (nothing is published then).
+    fn commit_with(
+        &self,
+        edits_for: impl FnOnce(&Manifest, u64) -> Result<Option<Vec<Edit>>, Error>,
+        clear_in_flight: &[TableName],
+    ) -> Result<Option<u64>, Error> {
         let _guard = self.commit.lock().unwrap();
         let (base, manifest) = {
             let state = self.state.lock().unwrap();
             (state.current.version(), state.current.manifest().clone())
         };
-        let edits = edits_for(base + 1);
-        let next = Commit { base, edits }.apply(&manifest, now_ms())?;
+        let Some(edits) = edits_for(&manifest, base + 1)? else {
+            return Ok(None);
+        };
+        let commit = Commit { base, edits };
+        let next = commit.apply(&manifest, now_ms())?;
         self.publisher.publish(&next)?;
         let version = next.version;
         let mut state = self.state.lock().unwrap();
+        self.record_changed(&manifest, &next, &commit.edits);
         state.current = Arc::new(Snapshot::new(self.root.clone(), next));
         for t in clear_in_flight {
             state.in_flight.remove(t);
         }
-        Ok(version)
+        Ok(Some(version))
+    }
+
+    /// Records the tables `edits` changed destructively (`txn::changed_tables`). Called under
+    /// `state`, just before `current` is swapped, so a `Txn::begin` either sees the new version
+    /// or registers its base first. With no transaction open nothing is kept.
+    fn record_changed(&self, prev: &Manifest, next: &Manifest, edits: &[Edit]) {
+        let bases = self.txn_bases.lock().unwrap();
+        let mut changed = self.changed.lock().unwrap();
+        let Some(&floor) = bases.keys().next() else {
+            changed.clear();
+            return;
+        };
+        for t in txn::changed_tables(prev, next, edits) {
+            changed.insert(t, next.version);
+        }
+        changed.retain(|_, v| *v > floor);
     }
 
     /// Like `commit`, but holds `state` through the publish so no batch enters or leaves the
@@ -156,9 +199,11 @@ impl Shared {
             Some(edits) => edits,
             None => return Ok(None),
         };
-        let next = Commit { base, edits }.apply(&manifest, now_ms())?;
+        let commit = Commit { base, edits };
+        let next = commit.apply(&manifest, now_ms())?;
         self.publisher.publish(&next)?;
         let version = next.version;
+        self.record_changed(&manifest, &next, &commit.edits);
         state.current = Arc::new(Snapshot::new(self.root.clone(), next));
         after(&mut state);
         Ok(Some(version))
@@ -275,6 +320,9 @@ impl Store {
             live: Mutex::new(Vec::new()),
             ledger: Mutex::new(()),
             next_id,
+            txn_bytes: AtomicUsize::new(0),
+            changed: Mutex::new(BTreeMap::new()),
+            txn_bases: Mutex::new(BTreeMap::new()),
         });
         let flusher = flush::spawn(shared.clone());
         Ok(Store {
@@ -287,13 +335,7 @@ impl Store {
     /// Validates `spec` first, so every SPEC §18 rule teaches even for an engine that isn't
     /// built yet, then rejects it if it names one (`EngineNotBuilt`), then commits.
     pub fn create_table(&self, spec: TableSpec) -> Result<(), Error> {
-        spec.validate()?;
-        if engine_by_name(&spec.engine).is_none() {
-            return Err(Error::Manifest(manifest::Error::EngineNotBuilt {
-                table: spec.name.to_string(),
-                engine: spec.engine.clone(),
-            }));
-        }
+        check_spec(&spec)?;
         self.shared
             .commit(move |_v| vec![Edit::CreateTable { spec }], &[])?;
         Ok(())
@@ -312,18 +354,7 @@ impl Store {
                 return Err(Error::Closed);
             }
             for (table, batch) in &writes {
-                let entry = state
-                    .current
-                    .manifest()
-                    .table(table)
-                    .ok_or_else(|| Error::UnknownTable(table.to_string()))?;
-                let fields = entry.fields();
-                if batch.fields() != fields.as_slice() {
-                    return Err(Error::SchemaMismatch {
-                        table: table.to_string(),
-                        detail: describe_mismatch(batch.fields(), &fields),
-                    });
-                }
+                check_schema(state.current.manifest(), table, batch)?;
             }
             if state.first_pending.is_none() {
                 state.first_pending = Some(Instant::now());
@@ -701,6 +732,34 @@ impl Drop for Store {
     fn drop(&mut self) {
         let _ = self.close_internal();
     }
+}
+
+/// `TableSpec::validate`, then the engine must be built: shared by `Store::create_table` and
+/// `Txn::create_table`.
+fn check_spec(spec: &TableSpec) -> Result<(), Error> {
+    spec.validate()?;
+    if engine_by_name(&spec.engine).is_none() {
+        return Err(Error::Manifest(manifest::Error::EngineNotBuilt {
+            table: spec.name.to_string(),
+            engine: spec.engine.clone(),
+        }));
+    }
+    Ok(())
+}
+
+/// `table` must be live in `manifest` and `batch` must match its schema exactly.
+fn check_schema(manifest: &Manifest, table: &TableName, batch: &Batch) -> Result<(), Error> {
+    let entry = manifest
+        .table(table)
+        .ok_or_else(|| Error::UnknownTable(table.to_string()))?;
+    let fields = entry.fields();
+    if batch.fields() != fields.as_slice() {
+        return Err(Error::SchemaMismatch {
+            table: table.to_string(),
+            detail: describe_mismatch(batch.fields(), &fields),
+        });
+    }
+    Ok(())
 }
 
 /// The first field where `batch` and `schema` differ, or a length mismatch.

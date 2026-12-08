@@ -434,6 +434,16 @@ impl<'a> Parser<'a> {
         if self.peek_kw("delete") {
             return self.delete().map(Statement::Delete);
         }
+        for (kw, stmt) in [
+            ("begin", Statement::Begin),
+            ("commit", Statement::Commit),
+            ("rollback", Statement::Rollback),
+        ] {
+            if self.eat_kw(kw) {
+                self.eat_kw("transaction");
+                return Ok(stmt);
+            }
+        }
         if self.peek_kw("with") || self.peek_kw("select") || matches!(self.peek(), Token::LParen) {
             return self.query().map(Statement::Query);
         }
@@ -1898,6 +1908,19 @@ mod tests {
         let sql = format!("SELECT {}1", "- ".repeat(100_000));
         let err = parse(&sql).unwrap_err();
         assert!(err.message.contains("nesting"), "{}", err.message);
+    }
+
+    #[test]
+    fn transaction_control_statements_parse_with_and_without_transaction() {
+        for (kw, want) in [
+            ("BEGIN", Statement::Begin),
+            ("COMMIT", Statement::Commit),
+            ("ROLLBACK", Statement::Rollback),
+        ] {
+            assert_eq!(one(kw), want);
+            assert_eq!(one(&format!("{kw} TRANSACTION")), want);
+        }
+        assert!(parse("BEGIN WORK").is_err());
     }
 
     // ── line/column ──────────────────────────────────────────────────────

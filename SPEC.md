@@ -309,8 +309,11 @@ commit point, so it is all or nothing across every table it touched.
   commits at its WAL commit record. One that also touches other tables commits at the
   manifest publish, which records the WAL position it includes, so recovery replays exactly the
   committed transactions (Q15).
-- Conflicts are the core's per-table check (§18). A losing transaction fails at `COMMIT` and
-  the caller retries.
+- A transaction runs `SELECT`, `INSERT`, `COPY`, `DELETE`, `CREATE TABLE`, `CREATE SCHEMA` and
+  `DROP TABLE`. `TRUNCATE`, `UNDROP` and `ALTER` are errors inside one (D0018).
+- A transaction loses when a table it touched was dropped, truncated, reverted or swapped
+  since `BEGIN`, or when a table it `DELETE`d from gained segments (§18). It fails at `COMMIT`
+  with `TxnConflict` and the caller retries.
 - Readers see a transaction all at once or not at all.
 
 ---
@@ -328,6 +331,9 @@ commit point, so it is all or nothing across every table it touched.
 - **Memory budget.** Each query has a byte budget (default configurable, per query overridable).
   Operators account their allocations. Exceeding the budget returns a clear error. Spilling to
   disk is deferred.
+- **Transaction pool.** Open transactions' buffered rows share one store-wide pool
+  (`StoreOptions::txn_max_bytes`, default 256 MiB), separate from the per-query budget. A write
+  past it is an error at write time (D0018).
 - **Cancellation.** Every query takes a cancel token, checked between batches, and a timeout.
 
 ---
@@ -461,6 +467,10 @@ Built in, not bolted on: `adelie mcp` over stdio, and `/mcp` on `adelie serve`.
 | `compare_runs` | `elucidate` plus new and vanished log patterns between two runs (§17.4) |
 | `save_finding` | records a finding with the SQL that verifies it (§17.5) |
 
+**Transactions.** `BEGIN [TRANSACTION]`, `COMMIT` and `ROLLBACK` run inside one script, one
+`sql` call or request: `BEGIN; …; COMMIT`. There is no session state, and a script that ends
+with a transaction open is an error and rolls back (§6, D0018).
+
 **Guardrails.**
 
 - Read-only by default; writes need an explicit server flag.
@@ -505,7 +515,7 @@ it must not break the default build budget.
 src/
   lib.rs        public API (Store, Table, sql), #![deny(unsafe_code)]
   types/        type system, values, casts
-  storage/      the store: tables, commits and transactions, snapshots, write buffer, flush,
+  storage/      the store: tables, commits and transactions (`txn`), snapshots, write buffer, flush,
                 migrations and jobs, compaction, GC, retention, lock, file IO
     segment/    segment writer and reader, encodings, CRC framing, skip structures
     manifest/   manifest codec, publish, ids
@@ -807,7 +817,9 @@ builders. The core keeps the manifest, commits and their conflict check, snapsho
 collection, retention, and the planner. The core also validates every merge plan: a merge never
 spans a tombstone's commit sequence, because its output takes the highest input sequence.
 A commit conflicts only per table, when it removes a segment that is no longer live or creates a
-table that exists, so appends never conflict.
+table that exists, so appends never conflict. A transaction loses when a table it touched was
+dropped, truncated, reverted or swapped since `BEGIN`, and, for a table it `DELETE`d from, also
+when that table gained segments (D0018).
 
 **Consequences, stated plainly.**
 
@@ -864,10 +876,22 @@ EXPLAIN ALTER TABLE spans ORDER BY (service, start_time);
   KEY (id) AS SELECT * FROM users`. The copy reads one snapshot, so the user moves writers to
   the new table first; both tables exist until the user drops one.
 
-**Versioned migrations.** `adelie migrate <dir>` applies `0001_*.sql`, `0002_*.sql`, … in order
-and records each file's name and checksum in `adelie.migrations`. A recorded file whose
-contents changed is an error. `--dry-run` prints `EXPLAIN` for every statement. Over MCP, a
-migration runs the dry run first and applies only after approval (§11).
+**Versioned migrations** work exactly like sqlx (D0019). CLI and library only: no MCP, no HTTP.
+
+- Files are `<VERSION>_<desc>.sql`, or `<VERSION>_<desc>.up.sql` plus `.down.sql`. VERSION is an
+  i64, `_` in the description reads as a space, files not ending `.sql` are ignored, and a
+  malformed `.sql` name is an error.
+- `adelie migrate add [-r] <desc>` creates a file with a timestamp version. `run
+  [--ignore-missing] [--target-version N] [--dry-run]` applies, `revert [--target-version N]`
+  undoes, `info` lists. `--dry-run` is adelie's addition: it prints `EXPLAIN` per statement.
+- The ledger is `adelie.migrations(version, description, installed_on, success, checksum,
+  execution_time)`; the checksum is SHA-384 of the file bytes.
+- `run` applies pending versions ascending, ones older than the latest included. A changed
+  applied file is `VersionMismatch`. An applied version with no file is `VersionMissing` unless
+  `--ignore-missing`. A `success = false` row is `Dirty` and stops everything.
+- Each migration and its ledger row commit in one transaction (§6). A file whose first line is
+  `-- no-transaction` runs statement by statement (needed for `ALTER` until adelie-6o1.3).
+- The store's writer lock replaces sqlx's advisory lock.
 
 **The rest of the lifecycle.**
 

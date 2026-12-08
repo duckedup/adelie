@@ -21,6 +21,8 @@ pub enum SqlError {
     Storage(storage::Error),
     /// A write statement sent through the read-only path (`execute_read`).
     ReadOnly(String),
+    /// A transaction-control misuse: `BEGIN` inside one, `COMMIT` outside one, and so on.
+    Transaction(String),
 }
 
 impl fmt::Display for SqlError {
@@ -32,6 +34,7 @@ impl fmt::Display for SqlError {
             SqlError::Ingest(e) => write!(f, "{e}"),
             SqlError::Io(msg) => write!(f, "{msg}"),
             SqlError::Storage(e) => write!(f, "{e}"),
+            SqlError::Transaction(msg) => write!(f, "{msg}"),
             SqlError::ReadOnly(kind) => {
                 write!(f, "{kind} is a write; this connection is read-only")
             }
