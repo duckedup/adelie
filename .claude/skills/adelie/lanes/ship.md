@@ -12,7 +12,7 @@ nothing here runs a test or a lane locally (SKILL.md, *Verification is CI's job*
    - the architect verdict from the root blueprint, and anything it left for the user
    - follow-ups filed as beads, and what to watch
 2. **Laws and version.**
-   - **Laws.** Run `adelie-check laws --strict` after step 4's commit and before step 5's push.
+   - **Laws.** Run `adelie-check laws --strict --base origin/main` after step 4's commit and before step 5's push.
      It reads the **committed** range, and it runs no tests. CI's `adelie-check laws` job runs it
      too, so running it first saves a red round. Fix what it reports before pushing. A law is not
      advice and not a follow-up.
