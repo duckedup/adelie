@@ -90,6 +90,7 @@ function runLaws() {
     if (originCargo) findings.push(...laws.versionBackwards(baseCargo, headCargo, originCargo, changed))
     findings.push(...laws.versionAlreadyTagged(baseCargo, headCargo, git.releasedTags(), changed))
     if (changed.includes('Cargo.toml')) findings.push(...laws.newDeps(baseCargo, headCargo))
+    findings.push(...laws.benchLockStale(headCargo, git.readAt(t, 'bench/Cargo.lock')))
   }
 
   findings.push(...laws.testPlacement(added))

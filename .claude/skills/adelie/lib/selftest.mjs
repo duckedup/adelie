@@ -728,6 +728,20 @@ test('version already tagged: an untagged bump, an unchanged version, or no Carg
   eq(laws.versionAlreadyTagged(CARGO('0.4.0'), CARGO('0.5.0'), tags, ['src/lib.rs']).length, 0, 'src without Cargo.toml')
 })
 
+const LOCK = v => `version = 4\n\n[[package]]\nname = "adelie"\nversion = "${v}"\n\n[[package]]\nname = "duckdb"\nversion = "1.1.0"\n`
+
+test('bench lock: a bump the lock did not follow is an error', () => {
+  const out = laws.benchLockStale(CARGO('0.12.0'), LOCK('0.11.0'))
+  eq(ids(out), ['bench-lock-stale'], 'findings')
+  eq(/0\.11\.0/.test(out[0].summary) && /0\.12\.0/.test(out[0].summary), true, 'names both versions')
+})
+
+test('bench lock: in step, missing, or only other packages is clean', () => {
+  eq(laws.benchLockStale(CARGO('0.12.0'), LOCK('0.12.0')).length, 0, 'in step')
+  eq(laws.benchLockStale(CARGO('0.12.0'), null).length, 0, 'no lock')
+  eq(laws.benchLockStale(CARGO('0.12.0'), 'version = 4\n\n[[package]]\nname = "duckdb"\nversion = "0.11.0"\n').length, 0, 'no adelie entry')
+})
+
 // ── fleet version claims (D0005) ───────────────────────────────────────────
 
 const BEHAV = laws.BEHAVIOURAL

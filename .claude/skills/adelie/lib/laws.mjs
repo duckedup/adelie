@@ -115,6 +115,20 @@ export function versionAlreadyTagged(baseCargo, headCargo, tags, changed) {
     'D0005: release.yml publishes only when the tag is new, so merging this ships NOTHING even though the version is ahead of main. Bump past the tag.')]
 }
 
+// bench/ is its own workspace (D0006) whose lock pins the root crate by path. A bump that
+// leaves the lock behind breaks CI's `cargo test --locked` there, after the push (adelie-6o1.1).
+// Only the `adelie` package block is read; no lock text means no finding.
+export function benchLockStale(headCargo, headBenchLock) {
+  const head = versionOf(headCargo)
+  const block = String(headBenchLock || '').split('[[package]]')
+    .find(b => /^\s*name\s*=\s*"adelie"\s*$/m.test(b))
+  const locked = block ? versionOf(block.trim().split('\n').filter(l => !/^name/.test(l)).join('\n')) : null
+  if (!head || !locked || head === locked) return []
+  return [finding('bench-lock-stale', 'error', 'bench/Cargo.lock', 1,
+    `bench/Cargo.lock pins adelie ${locked}, Cargo.toml is ${head}`,
+    'D0006: bench is its own workspace and CI builds it with --locked, so the stale lock fails the bench job. Set the adelie entry in bench/Cargo.lock to the new version.')]
+}
+
 // ── New dependencies vs. the build budget (D0004) ──────────────────────────
 // Names that mean a bundled-C/C++ or native-linking tree, or a tree that alone would eat the
 // 60s clean-build budget. `[-_]sys$` catches the name, not the tree, so the pure-Rust `-sys`
@@ -290,7 +304,8 @@ export function decisionPointers(texts, decisionFiles) {
 
 export const LAW_IDS = [
   'unsafe-code', 'unsafe-attr', 'stale-base', 'empty-scope',
-  'version-bump', 'version-backwards', 'version-already-tagged', 'forbidden-dep', 'new-dep',
+  'version-bump', 'version-backwards', 'version-already-tagged', 'bench-lock-stale',
+  'forbidden-dep', 'new-dep',
   'test-placement', 'miri-ignore', 'session-link', 'stale-ticket',
   'skill-lane-missing', 'skill-lane-orphan', 'context-budget', 'dangling-decision',
 ]

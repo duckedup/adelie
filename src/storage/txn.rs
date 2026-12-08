@@ -562,7 +562,7 @@ mod tests {
         let drop_t = Edit::DropTable { table: t.clone() };
         let dropped = apply(&m1, vec![drop_t.clone()]);
         assert_eq!(
-            changed_tables(&m1, &dropped, &[drop_t.clone()]),
+            changed_tables(&m1, &dropped, std::slice::from_ref(&drop_t)),
             vec![t.clone()]
         );
         let undrop = Edit::UndropTable { table: t.clone() };
