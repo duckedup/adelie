@@ -396,11 +396,12 @@ fn assert_conflict_after(tag: &str, race: impl FnOnce(&Store)) {
         );
     }
     let b_dir = Manifest::table_dir(&dir, &view.table(&table_b()).unwrap().dir());
+    // Counted with the store still open: a reopen runs orphan cleanup and would hide a leak.
+    assert_eq!(count_seg_files(&b_dir), 0, "files of the lost commit");
     drop(view);
     drop(store);
 
     let reopened = Store::open(&dir, opts()).unwrap();
-    assert_eq!(count_seg_files(&b_dir), 0, "files of the lost commit");
     assert!(sorted(&reopened.snapshot(), &table_b()).is_empty());
     drop(reopened);
     std::fs::remove_dir_all(&dir).unwrap();

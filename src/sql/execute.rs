@@ -751,9 +751,14 @@ mod tests {
         let total: usize = rows.batches.iter().map(exec::Batch::rows).sum();
         assert_eq!(total, 2);
 
+        // A10: the read handle refuses BEGIN/COMMIT/ROLLBACK themselves, even around a SELECT.
         for sql in [
             "INSERT INTO t VALUES (9)",
             "SELECT 1; INSERT INTO t VALUES (9)",
+            "BEGIN",
+            "COMMIT",
+            "ROLLBACK",
+            "BEGIN; SELECT a FROM t; COMMIT",
         ] {
             let err = execute_read(&view, sql, &opts).unwrap_err();
             assert!(matches!(err, SqlError::ReadOnly(_)), "{sql}");

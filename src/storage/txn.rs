@@ -193,7 +193,6 @@ impl<'s> Txn<'s> {
     /// What a read inside the transaction sees: committed rows at `BEGIN` minus this
     /// transaction's deletes, plus its buffered rows.
     pub fn snapshot(&self) -> View {
-        register_live(&self.store.shared, &self.work);
         View {
             snapshot: self.work.clone(),
             buffered: self.buffer.clone(),
@@ -214,7 +213,10 @@ impl<'s> Txn<'s> {
         }
         let mut written = Written::new();
         let result = self.publish(&mut written);
-        if result.is_err() {
+        // Only a loss decided before the publish may delete: a publish error can come after
+        // the rename made the manifest durable, and then these files are named by it. Those
+        // are left to open-time orphan cleanup, which keeps whatever the manifest names.
+        if let Err(Error::TxnConflict { .. } | Error::Usage(_)) = &result {
             for (_, segments) in written.values() {
                 remove_files(shared, segments);
             }
@@ -262,7 +264,10 @@ impl<'s> Txn<'s> {
         )))
     }
 
+    /// Registered once per change of `work`, not per `snapshot()`: a view handed out keeps
+    /// gc off its files even after the transaction ends, without growing `live` per statement.
     fn adopt(&mut self, edit: Edit, staged: Arc<Snapshot>) {
+        register_live(&self.store.shared, &staged);
         self.work = staged;
         self.ops.push(edit);
     }
