@@ -43,14 +43,14 @@ clothes. Stop and say so.
    its `design_changes` become their own beads, each carrying the sites and the evidence in the
    body, so a codebase-wide sweep is not thrown away because one PR could only hold a slice of
    it. Then branch per SKILL.md preflight step 4.
-5. **You write the blueprints** — `lanes/spec.md` step 3 governs the format exactly, including
+5. **You write the blueprints** — `lanes/spec.md` step 4 governs the format exactly, including
    the root blueprint, the per-directory files
    Two things every sub-blueprint in this lane also carries:
    - the corroborator's `objections` for its candidates, verbatim, as **invariants the agent
      must preserve** — those are the differences a careless merge erases;
    - an explicit "behaviour that must not change" section, and the instruction that **no
      existing test may be edited or deleted**. A new test is fine; a changed one is a stop.
-6. **The plan gate.** `lanes/spec.md` step 4, unchanged. Include the net line delta you expect
+6. **The architect review and the plan gate.** `lanes/spec.md` steps 5 and 6, unchanged. Include the net line delta you expect
    (a simplify PR that grows the codebase needs a sentence explaining why).
 7. **Implement** — `lanes/implement.md`, unchanged, sonnet agents in worktrees. Its step 5
    (fails-without-fix) does not apply, since nothing here fixes a bug. Its step 6 does, twice

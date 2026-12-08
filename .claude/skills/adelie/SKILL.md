@@ -40,7 +40,7 @@ open `lanes/<name>.md` and follow it.
 | `review` | `lanes/review.md` |
 | `ship` | `lanes/ship.md` |
 | `fleet` | `lanes/fleet.md` |
-| anything else | **Full pipeline**: `lanes/spec.md` → scope gate → plan gate → `lanes/implement.md` → `lanes/review.md` → `lanes/ship.md` (never ask; see Ship) |
+| anything else | **Full pipeline**: `lanes/spec.md` → scope gate → architect review → plan gate → `lanes/implement.md` → `lanes/review.md` → `lanes/ship.md` (never ask; see Ship) |
 
 Paths are relative to `.claude/skills/adelie/`. The rest of `$ARGUMENTS` is the target: an
 issue number (`#42`), **several issue numbers**, a PR number (review only), a path, or a
@@ -107,6 +107,9 @@ blocked. `lanes/spec.md` step 4 has the reasoning and the naming.
   the main thread so one context has seen the whole change. The two sweep lanes invert only
   the first half: their scanners are opus, because judging what is genuinely duplicated or
   genuinely hot is the hard part and implementing the answer is not.
+- The `overbearing-architect` (`.claude/agents/`, opus, read-only) challenges a plan's design
+  before the plan gate (`lanes/spec.md` step 5). It advises; you revise the blueprints, and
+  anything that would overturn a user's answer goes back to the user.
 - `adelie-check` is the source of truth for lanes, laws and dispatch safety. If it is wrong, fix
   the checker and its selftest — do not work around it in prose.
 - **Assert the behaviour, not that the machinery ran.** The rule below is reactive: it catches a
