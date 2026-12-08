@@ -22,6 +22,12 @@ pub enum Statement {
     Insert(Insert),
     Copy(CopyStatement),
     Delete(Delete),
+    /// `BEGIN [TRANSACTION]`.
+    Begin,
+    /// `COMMIT [TRANSACTION]`.
+    Commit,
+    /// `ROLLBACK [TRANSACTION]`.
+    Rollback,
 }
 
 /// `query := [WITH cte (',' cte)*] set_expr [ORDER BY ...] [LIMIT ...] [OFFSET int]`.

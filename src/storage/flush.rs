@@ -93,10 +93,43 @@ pub(crate) fn run(
     in_flight: &BTreeMap<TableName, Vec<Arc<Batch>>>,
 ) -> Result<u64, Error> {
     let manifest = shared.state.lock().unwrap().current.manifest().clone();
+    let written = write_segments(shared, &manifest, in_flight, "flush.pre_segment_sync")?;
+
+    crate::storage::fail::point("flush.pre_publish");
+    let flushed_tables: Vec<TableName> = written.iter().map(|(t, _)| t.clone()).collect();
+    let version = shared.commit(
+        |new_version| {
+            written
+                .into_iter()
+                .map(|(table, mut segments)| {
+                    for s in &mut segments {
+                        s.seq = new_version;
+                    }
+                    Edit::AddSegments { table, segments }
+                })
+                .collect()
+        },
+        &flushed_tables,
+    )?;
+
+    crate::storage::fail::point("flush.pre_ack");
+    shared.io.ack(version);
+    Ok(version)
+}
+
+/// Writes and fsyncs a segment file per engine output of every table in `batches`, then fsyncs
+/// each distinct partition dir. Nothing references the files until a commit adds them; `seq` is
+/// left 0 for the caller. `sync_point` names the failpoint between a write and its fsync.
+pub(crate) fn write_segments(
+    shared: &Shared,
+    manifest: &Manifest,
+    batches: &Buffered,
+    sync_point: &'static str,
+) -> Result<Vec<(TableName, Vec<SegmentEntry>)>, Error> {
     let mut written: Vec<(TableName, Vec<SegmentEntry>)> = Vec::new();
     let mut dirs: Vec<PathBuf> = Vec::new();
 
-    for (table, batches) in in_flight {
+    for (table, batches) in batches {
         if batches.is_empty() {
             continue;
         }
@@ -151,7 +184,7 @@ pub(crate) fn run(
                 .io
                 .write_new(&path, &bytes)
                 .map_err(|source| io_err(&path, source))?;
-            crate::storage::fail::point("flush.pre_segment_sync");
+            crate::storage::fail::point(sync_point);
             shared
                 .io
                 .sync_file(&file, &path)
@@ -171,26 +204,7 @@ pub(crate) fn run(
             .map_err(|source| io_err(dir, source))?;
     }
 
-    crate::storage::fail::point("flush.pre_publish");
-    let flushed_tables: Vec<TableName> = written.iter().map(|(t, _)| t.clone()).collect();
-    let version = shared.commit(
-        |new_version| {
-            written
-                .into_iter()
-                .map(|(table, mut segments)| {
-                    for s in &mut segments {
-                        s.seq = new_version;
-                    }
-                    Edit::AddSegments { table, segments }
-                })
-                .collect()
-        },
-        &flushed_tables,
-    )?;
-
-    crate::storage::fail::point("flush.pre_ack");
-    shared.io.ack(version);
-    Ok(version)
+    Ok(written)
 }
 
 #[cfg(test)]

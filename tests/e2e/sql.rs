@@ -462,3 +462,105 @@ fn schema_qualified_tables_resolve_and_query() {
     assert_eq!(col(&rows.batches, 0), vec![Value::Int64(3)]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// ── BEGIN / COMMIT / ROLLBACK ────────────────────────────────────────────────
+
+fn count_of(store: &Store, table: &str) -> Vec<Value> {
+    let SqlOutput::Rows(rows) = execute(store, &format!("SELECT count(*) FROM {table}")).unwrap()
+    else {
+        panic!("expected rows")
+    };
+    col(&rows.batches, 0)
+}
+
+fn txn_store(tag: &str) -> (PathBuf, Store) {
+    let dir = temp_dir(tag);
+    let store = open(&dir);
+    for t in ["a", "b", "seen"] {
+        execute(&store, &format!("CREATE TABLE {t} (x BIGINT)")).unwrap();
+    }
+    (dir, store)
+}
+
+/// Fails if a SELECT inside the transaction reads the store's snapshot (it would record 0, not
+/// 2), or if COMMIT publishes only one of the two tables.
+#[test]
+#[cfg_attr(miri, ignore)] // touches the real filesystem
+fn a_select_in_a_transaction_sees_its_own_rows_and_commit_publishes_both_tables() {
+    let (dir, store) = txn_store("txn-own-read");
+    execute(
+        &store,
+        "BEGIN; INSERT INTO a VALUES (1), (2); INSERT INTO b VALUES (3); \
+         INSERT INTO seen SELECT count(*) FROM a; COMMIT",
+    )
+    .unwrap();
+    assert_eq!(count_of(&store, "a"), vec![Value::Int64(2)]);
+    assert_eq!(count_of(&store, "b"), vec![Value::Int64(1)]);
+    let SqlOutput::Rows(rows) = execute(&store, "SELECT x FROM seen").unwrap() else {
+        panic!("expected rows")
+    };
+    assert_eq!(col(&rows.batches, 0), vec![Value::Int64(2)]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Fails if ROLLBACK publishes the buffered rows.
+#[test]
+#[cfg_attr(miri, ignore)] // touches the real filesystem
+fn rollback_publishes_nothing() {
+    let (dir, store) = txn_store("txn-rollback");
+    execute(&store, "BEGIN; INSERT INTO a VALUES (1); ROLLBACK").unwrap();
+    assert_eq!(count_of(&store, "a"), vec![Value::Int64(0)]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Fails if a script that ends inside a transaction commits it, or returns Ok.
+#[test]
+#[cfg_attr(miri, ignore)] // touches the real filesystem
+fn a_script_left_open_errors_and_publishes_nothing() {
+    let (dir, store) = txn_store("txn-left-open");
+    let err = execute(&store, "BEGIN; INSERT INTO a VALUES (1), (2)").unwrap_err();
+    assert!(matches!(err, SqlError::Transaction(_)), "{err}");
+    assert!(err.to_string().contains("left open"), "{err}");
+    assert_eq!(count_of(&store, "a"), vec![Value::Int64(0)]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Fails if any misuse is accepted, names the wrong problem, or leaves rows behind.
+#[test]
+#[cfg_attr(miri, ignore)] // touches the real filesystem
+fn transaction_misuse_errors_and_publishes_nothing() {
+    let (dir, store) = txn_store("txn-misuse");
+    for (sql, msg) in [
+        ("COMMIT", "no transaction is open"),
+        ("ROLLBACK", "no transaction is open"),
+        ("BEGIN; BEGIN", "already open"),
+        (
+            "BEGIN; INSERT INTO a VALUES (1); TRUNCATE a; COMMIT",
+            "not allowed inside a transaction",
+        ),
+    ] {
+        let err = execute(&store, sql).unwrap_err();
+        assert!(matches!(err, SqlError::Transaction(_)), "{sql}: {err}");
+        assert!(err.to_string().contains(msg), "{sql}: {err}");
+    }
+    assert_eq!(count_of(&store, "a"), vec![Value::Int64(0)]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Fails if a statement error mid-transaction lets the earlier INSERT's rows through.
+#[test]
+#[cfg_attr(miri, ignore)] // touches the real filesystem
+fn a_failing_statement_mid_transaction_drops_the_earlier_inserts() {
+    let (dir, store) = txn_store("txn-mid-fail");
+    let err = execute(
+        &store,
+        "BEGIN; INSERT INTO a VALUES (1); INSERT INTO missing VALUES (2); COMMIT",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("missing"), "{err}");
+    assert_eq!(count_of(&store, "a"), vec![Value::Int64(0)]);
+    // The session is gone with the failed script: a later script starts clean.
+    execute(&store, "BEGIN; INSERT INTO b VALUES (9); COMMIT").unwrap();
+    assert_eq!(count_of(&store, "b"), vec![Value::Int64(1)]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

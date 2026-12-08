@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::exec;
 use crate::storage::manifest::{self, TableName};
-use crate::storage::{Store, View};
+use crate::storage::{Store, TableSpec, Txn, View};
 use crate::types::{DataType, Value};
 
 use super::ast;
@@ -39,7 +39,8 @@ pub fn execute(store: &Store, sql: &str) -> Result<SqlOutput, SqlError> {
 }
 
 /// Runs every `;`-separated statement in `sql`, in order, and returns the last one's output
-/// (contract C5).
+/// (contract C5). A statement that fails inside `BEGIN` drops the transaction, which rolls it
+/// back; a script that ends with one still open rolls back and errors.
 pub fn execute_with(store: &Store, sql: &str, opts: &Options) -> Result<SqlOutput, SqlError> {
     super::parser::on_sql_stack(|| execute_here(store, sql, opts))
 }
@@ -49,11 +50,91 @@ fn execute_here(store: &Store, sql: &str, opts: &Options) -> Result<SqlOutput, S
     if statements.is_empty() {
         return Err(SqlError::Bind("no statement".to_string()));
     }
+    let mut sess = Session { store, txn: None };
     let mut last = None;
     for stmt in &statements {
-        last = Some(execute_statement(store, stmt, opts)?);
+        last = Some(execute_statement(&mut sess, stmt, opts)?);
+    }
+    if let Some(txn) = sess.txn.take() {
+        txn.rollback();
+        return Err(SqlError::Transaction(
+            "transaction left open; rolled back".to_string(),
+        ));
     }
     Ok(last.expect("checked non-empty above"))
+}
+
+/// One script's write target: the store (each statement autocommits) or, after `BEGIN`, the
+/// open transaction. Dropping it with a transaction open rolls that back.
+struct Session<'s> {
+    store: &'s Store,
+    txn: Option<Txn<'s>>,
+}
+
+impl Session<'_> {
+    fn view(&self) -> View {
+        match &self.txn {
+            Some(txn) => txn.snapshot(),
+            None => self.store.snapshot(),
+        }
+    }
+
+    /// The live definition: the transaction's own, else the store's current one.
+    fn table(&self, name: &TableName) -> Option<manifest::TableEntry> {
+        match &self.txn {
+            Some(txn) => txn.table(name).cloned(),
+            None => self.store.table(name),
+        }
+    }
+
+    /// Autocommit is one atomic commit (D0016); inside a transaction the batches only buffer.
+    fn write_many(&mut self, writes: Vec<(TableName, exec::Batch)>) -> Result<(), SqlError> {
+        match &mut self.txn {
+            Some(txn) => {
+                for (tn, batch) in writes {
+                    txn.write(&tn, batch)?;
+                }
+            }
+            None => {
+                self.store.write_many(writes)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn delete(
+        &mut self,
+        table: &TableName,
+        preds: Vec<manifest::Predicate>,
+    ) -> Result<(), SqlError> {
+        match &mut self.txn {
+            Some(txn) => txn.delete(table, preds)?,
+            None => {
+                self.store.delete(table, preds)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn create_table(&mut self, spec: TableSpec) -> Result<(), SqlError> {
+        match &mut self.txn {
+            Some(txn) => txn.create_table(spec)?,
+            None => {
+                self.store.create_table(spec)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn drop_table(&mut self, table: &TableName) -> Result<(), SqlError> {
+        match &mut self.txn {
+            Some(txn) => txn.drop_table(table)?,
+            None => {
+                self.store.drop_table(table)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Runs `sql` against a lock-free `View`. Every statement must be a query: a write anywhere
@@ -100,6 +181,9 @@ fn statement_kind(stmt: &ast::Statement) -> &'static str {
         ast::Statement::Insert(_) => "INSERT",
         ast::Statement::Copy(_) => "COPY",
         ast::Statement::Delete(_) => "DELETE",
+        ast::Statement::Begin => "BEGIN",
+        ast::Statement::Commit => "COMMIT",
+        ast::Statement::Rollback => "ROLLBACK",
     }
 }
 
@@ -119,29 +203,66 @@ fn row_estimator(view: &View) -> impl Fn(&str, &str) -> u64 + '_ {
 }
 
 fn execute_statement(
-    store: &Store,
+    sess: &mut Session,
     stmt: &ast::Statement,
     opts: &Options,
 ) -> Result<SqlOutput, SqlError> {
-    let view = store.snapshot();
+    let done = SqlOutput::Statement { rows_affected: 0 };
+    match stmt {
+        ast::Statement::Begin => {
+            if sess.txn.is_some() {
+                return Err(SqlError::Transaction(
+                    "a transaction is already open".to_string(),
+                ));
+            }
+            sess.txn = Some(sess.store.begin()?);
+            return Ok(done);
+        }
+        ast::Statement::Commit => {
+            let txn = sess.txn.take().ok_or_else(no_transaction)?;
+            txn.commit()?;
+            return Ok(done);
+        }
+        ast::Statement::Rollback => {
+            sess.txn.take().ok_or_else(no_transaction)?.rollback();
+            return Ok(done);
+        }
+        ast::Statement::Truncate(_) | ast::Statement::UndropTable(_) if sess.txn.is_some() => {
+            return Err(SqlError::Transaction(format!(
+                "{} is not allowed inside a transaction",
+                statement_kind(stmt)
+            )));
+        }
+        _ => {}
+    }
+    let view = sess.view();
     let binder = Binder::new(&view, opts.default_db.clone(), opts.now);
     match stmt {
         ast::Statement::Query(q) => execute_query(&view, &binder, q, opts),
-        ast::Statement::CreateTable(ct) => execute_create_table(store, &binder, ct, opts),
+        ast::Statement::CreateTable(ct) => execute_create_table(sess, &binder, ct, opts),
         ast::Statement::CreateSchema(_) => Ok(SqlOutput::Statement { rows_affected: 0 }),
-        ast::Statement::DropTable(dt) => execute_drop_table(store, dt, opts),
+        ast::Statement::DropTable(dt) => execute_drop_table(sess, dt, opts),
         ast::Statement::UndropTable(name) => {
-            store.undrop_table(&resolve_name(name, &opts.default_db))?;
+            sess.store
+                .undrop_table(&resolve_name(name, &opts.default_db))?;
             Ok(SqlOutput::Statement { rows_affected: 0 })
         }
         ast::Statement::Truncate(name) => {
-            store.truncate_table(&resolve_name(name, &opts.default_db))?;
+            sess.store
+                .truncate_table(&resolve_name(name, &opts.default_db))?;
             Ok(SqlOutput::Statement { rows_affected: 0 })
         }
-        ast::Statement::Insert(ins) => execute_insert(store, &view, &binder, ins, opts),
-        ast::Statement::Copy(cp) => execute_copy(store, &view, cp, opts),
-        ast::Statement::Delete(del) => execute_delete(store, &view, &binder, del, opts),
+        ast::Statement::Insert(ins) => execute_insert(sess, &view, &binder, ins, opts),
+        ast::Statement::Copy(cp) => execute_copy(sess, &view, cp, opts),
+        ast::Statement::Delete(del) => execute_delete(sess, &view, &binder, del, opts),
+        ast::Statement::Begin | ast::Statement::Commit | ast::Statement::Rollback => {
+            unreachable!("handled above")
+        }
     }
+}
+
+fn no_transaction() -> SqlError {
+    SqlError::Transaction("no transaction is open".to_string())
 }
 
 fn execute_query(
@@ -171,13 +292,13 @@ fn literal_text(lit: &ast::Literal) -> String {
 }
 
 fn execute_create_table(
-    store: &Store,
+    sess: &mut Session,
     binder: &Binder,
     ct: &ast::CreateTable,
     opts: &Options,
 ) -> Result<SqlOutput, SqlError> {
     let tn = resolve_name(&ct.name, &opts.default_db);
-    if ct.if_not_exists && store.table(&tn).is_some() {
+    if ct.if_not_exists && sess.table(&tn).is_some() {
         return Ok(SqlOutput::Statement { rows_affected: 0 });
     }
     let columns: Vec<exec::Field> = ct
@@ -190,7 +311,7 @@ fn execute_create_table(
             })
         })
         .collect::<Result<_, SqlError>>()?;
-    let mut spec = crate::storage::TableSpec::new(tn, columns);
+    let mut spec = TableSpec::new(tn, columns);
     for clause in &ct.clauses {
         spec = match clause {
             ast::TableClause::Engine(e) => spec.engine(e),
@@ -214,32 +335,30 @@ fn execute_create_table(
             }
         };
     }
-    store.create_table(spec)?;
+    sess.create_table(spec)?;
     Ok(SqlOutput::Statement { rows_affected: 0 })
 }
 
 fn execute_drop_table(
-    store: &Store,
+    sess: &mut Session,
     dt: &ast::DropTable,
     opts: &Options,
 ) -> Result<SqlOutput, SqlError> {
     let tn = resolve_name(&dt.name, &opts.default_db);
-    // The live store, not the statement's snapshot: another writer may have dropped it since.
-    if dt.if_exists && store.table(&tn).is_none() {
+    // The live definition, not the statement's snapshot: another writer may have dropped it.
+    if dt.if_exists && sess.table(&tn).is_none() {
         return Ok(SqlOutput::Statement { rows_affected: 0 });
     }
-    match store.drop_table(&tn) {
-        Err(_) if dt.if_exists && store.table(&tn).is_none() => {
+    match sess.drop_table(&tn) {
+        Err(_) if dt.if_exists && sess.table(&tn).is_none() => {
             Ok(SqlOutput::Statement { rows_affected: 0 })
         }
-        other => other
-            .map(|_| SqlOutput::Statement { rows_affected: 0 })
-            .map_err(Into::into),
+        other => other.map(|()| SqlOutput::Statement { rows_affected: 0 }),
     }
 }
 
 fn execute_insert(
-    store: &Store,
+    sess: &mut Session,
     view: &View,
     binder: &Binder,
     ins: &ast::Insert,
@@ -296,12 +415,12 @@ fn execute_insert(
     }
     let batch = builder.finish()?;
     let rows_affected = batch.rows() as u64;
-    store.write(&tn, batch)?;
+    sess.write_many(vec![(tn, batch)])?;
     Ok(SqlOutput::Statement { rows_affected })
 }
 
 fn execute_copy(
-    store: &Store,
+    sess: &mut Session,
     view: &View,
     cp: &ast::CopyStatement,
     opts: &Options,
@@ -369,7 +488,7 @@ fn execute_copy(
     let writes: Vec<(TableName, exec::Batch)> =
         batches.into_iter().map(|b| (tn.clone(), b)).collect();
     if !writes.is_empty() {
-        store.write_many(writes)?;
+        sess.write_many(writes)?;
     }
     Ok(SqlOutput::Statement {
         rows_affected: rows,
@@ -458,7 +577,7 @@ fn count_matching_plan(
 }
 
 fn execute_delete(
-    store: &Store,
+    sess: &mut Session,
     view: &View,
     binder: &Binder,
     del: &ast::Delete,
@@ -476,7 +595,7 @@ fn execute_delete(
         Some(Value::Int64(n)) => n.max(0) as u64,
         _ => 0,
     };
-    store.delete(&tn, preds)?;
+    sess.delete(&tn, preds)?;
     Ok(SqlOutput::Statement { rows_affected })
 }
 
@@ -600,6 +719,9 @@ mod tests {
             "COPY t FROM '/tmp/x.csv'",
             "DELETE FROM t WHERE a = 1",
             "SELECT 1; INSERT INTO t VALUES (1)",
+            "BEGIN; SELECT 1; COMMIT",
+            "BEGIN",
+            "ROLLBACK",
         ];
         for sql in reads {
             assert!(is_read_only(sql).unwrap(), "{sql}");
@@ -664,6 +786,105 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.ends_with("does not exist"), "{err}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn scalar_count(store: &Store, sql: &str) -> i64 {
+        let SqlOutput::Rows(rows) = execute(store, sql).unwrap() else {
+            panic!("expected rows")
+        };
+        match rows.batches[0].column(0).get(0) {
+            Value::Int64(n) => n,
+            other => panic!("expected an int, got {other:?}"),
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)] // touches the real filesystem
+    fn autocommit_copy_of_many_batches_is_one_manifest_version() {
+        let dir = temp_dir("copy-one-version");
+        let store = open(&dir);
+        execute(&store, "CREATE TABLE t (a INT64)").unwrap();
+        let csv = dir.join("rows.csv");
+        let mut text = String::from("a\n");
+        for i in 0..70_000 {
+            text.push_str(&format!("{i}\n"));
+        }
+        std::fs::write(&csv, text).unwrap();
+        let before = store.snapshot().version();
+        execute(&store, &format!("COPY t FROM '{}'", csv.display())).unwrap();
+        assert_eq!(store.snapshot().version(), before + 1);
+        assert_eq!(scalar_count(&store, "SELECT count(*) FROM t"), 70_000);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)] // touches the real filesystem
+    fn a_select_in_a_transaction_sees_its_own_insert_and_the_store_does_not() {
+        let dir = temp_dir("txn-own-write");
+        let store = open(&dir);
+        execute(&store, "CREATE TABLE t (a INT64)").unwrap();
+        let mut sess = Session {
+            store: &store,
+            txn: None,
+        };
+        let opts = Options::default();
+        for sql in ["BEGIN", "INSERT INTO t VALUES (1), (2)"] {
+            for s in &super::super::parser::parse(sql).unwrap() {
+                execute_statement(&mut sess, s, &opts).unwrap();
+            }
+        }
+        let select = super::super::parser::parse("SELECT count(*) FROM t").unwrap();
+        let SqlOutput::Rows(rows) = execute_statement(&mut sess, &select[0], &opts).unwrap() else {
+            panic!("expected rows")
+        };
+        assert_eq!(rows.batches[0].column(0).get(0), Value::Int64(2));
+        assert_eq!(scalar_count(&store, "SELECT count(*) FROM t"), 0);
+        drop(sess);
+
+        execute(&store, "BEGIN; INSERT INTO t VALUES (7); COMMIT").unwrap();
+        assert_eq!(scalar_count(&store, "SELECT count(*) FROM t"), 1);
+        execute(
+            &store,
+            "BEGIN TRANSACTION; INSERT INTO t VALUES (8); ROLLBACK",
+        )
+        .unwrap();
+        assert_eq!(scalar_count(&store, "SELECT count(*) FROM t"), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)] // touches the real filesystem
+    fn transaction_misuse_is_an_error_and_publishes_nothing() {
+        let dir = temp_dir("txn-misuse");
+        let store = open(&dir);
+        execute(&store, "CREATE TABLE t (a INT64)").unwrap();
+        let before = store.snapshot().version();
+        for (sql, msg) in [
+            ("COMMIT", "no transaction is open"),
+            ("ROLLBACK", "no transaction is open"),
+            ("BEGIN; BEGIN", "a transaction is already open"),
+            (
+                "BEGIN; INSERT INTO t VALUES (1); TRUNCATE t; COMMIT",
+                "TRUNCATE is not allowed inside a transaction",
+            ),
+            (
+                "BEGIN; UNDROP TABLE t; COMMIT",
+                "UNDROP TABLE is not allowed inside a transaction",
+            ),
+            (
+                "BEGIN; INSERT INTO t VALUES (1)",
+                "transaction left open; rolled back",
+            ),
+        ] {
+            let err = execute(&store, sql).unwrap_err();
+            assert!(
+                matches!(&err, SqlError::Transaction(m) if m == msg),
+                "{sql}: {err}"
+            );
+            assert_eq!(store.snapshot().version(), before, "{sql}");
+        }
+        assert_eq!(scalar_count(&store, "SELECT count(*) FROM t"), 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

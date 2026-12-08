@@ -198,3 +198,55 @@ fn query_from_stdin_and_file_matches_the_argument() {
     std::fs::remove_file(&file).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+fn two_tables(tag: &str) -> PathBuf {
+    let dir = temp_dir(tag);
+    let store = Store::open(&dir, StoreOptions::default()).unwrap();
+    execute(&store, "CREATE TABLE a (x BIGINT)").unwrap();
+    execute(&store, "CREATE TABLE b (x BIGINT)").unwrap();
+    store.close().unwrap();
+    dir
+}
+
+fn count_table(store: &Store, table: &str) -> i64 {
+    let SqlOutput::Rows(rows) = execute(store, &format!("SELECT count(*) FROM {table}")).unwrap()
+    else {
+        panic!("expected rows")
+    };
+    match rows.batches[0].column(0).get(0) {
+        adelie::types::Value::Int64(n) => n,
+        other => panic!("count was {other:?}"),
+    }
+}
+
+/// Fails if `--write` runs a BEGIN..COMMIT script as separate autocommits or drops one table's
+/// rows: the library must see both tables.
+#[test]
+#[cfg_attr(miri, ignore)] // spawns the adelie binary
+fn write_runs_a_two_table_transaction_script() {
+    let dir = two_tables("cli-txn");
+    let script = "BEGIN; INSERT INTO a VALUES (1), (2); INSERT INTO b VALUES (3); COMMIT";
+    let out = sql_args(&dir, &[script, "--write"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let store = Store::open(&dir, StoreOptions::default()).unwrap();
+    assert_eq!(count_table(&store, "a"), 2);
+    assert_eq!(count_table(&store, "b"), 1);
+    store.close().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Fails if a script without COMMIT exits 0 or writes its rows.
+#[test]
+#[cfg_attr(miri, ignore)] // spawns the adelie binary
+fn a_script_without_commit_exits_nonzero_and_writes_nothing() {
+    let dir = two_tables("cli-txn-open");
+    let script = "BEGIN; INSERT INTO a VALUES (1); INSERT INTO b VALUES (2)";
+    let out = sql_args(&dir, &[script, "--write"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+    assert!(stderr(&out).contains("left open"), "{}", stderr(&out));
+    let store = Store::open(&dir, StoreOptions::default()).unwrap();
+    assert_eq!(count_table(&store, "a"), 0);
+    assert_eq!(count_table(&store, "b"), 0);
+    store.close().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}

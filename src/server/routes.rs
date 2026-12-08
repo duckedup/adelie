@@ -18,6 +18,7 @@ use tokio::sync::Semaphore;
 use crate::exec::ExecOptions;
 use crate::mcp::{AdelieMcp, Guardrails};
 use crate::sql::{self, SqlError};
+use crate::storage;
 use crate::surface::{self, Handle};
 
 /// Largest request body: 413 beyond it.
@@ -145,17 +146,32 @@ async fn query(
             Json(body).into_response()
         }
         Ok(Err(e)) => {
-            let status = match &e {
-                SqlError::ReadOnly(_) => StatusCode::FORBIDDEN,
-                SqlError::Io(_) | SqlError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
-                _ => StatusCode::BAD_REQUEST,
-            };
+            let status = status_of(&e);
             error(status, e)
         }
         Err(e) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("query task failed: {e}"),
         ),
+    }
+}
+
+/// HTTP status for a failed query. A txn conflict is retryable and an over-budget txn is a
+/// client-sized request, so neither is a server fault.
+fn status_of(e: &SqlError) -> StatusCode {
+    match e {
+        SqlError::ReadOnly(_) => StatusCode::FORBIDDEN,
+        SqlError::Storage(storage::Error::TxnConflict { .. }) => StatusCode::CONFLICT,
+        SqlError::Storage(storage::Error::TxnBudgetExceeded { .. }) => {
+            StatusCode::PAYLOAD_TOO_LARGE
+        }
+        // "table already exists" / "does not exist": the request named the wrong table, not a
+        // server fault. Only `TxnConflict` is retryable, so only it is 409.
+        SqlError::Storage(storage::Error::Manifest(storage::manifest::Error::Conflict {
+            ..
+        })) => StatusCode::BAD_REQUEST,
+        SqlError::Io(_) | SqlError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        _ => StatusCode::BAD_REQUEST,
     }
 }
 
@@ -177,4 +193,34 @@ fn mcp_routes(mcp: AdelieMcp) -> Router {
         async move { service.handle(req).await.map(Body::new) }
     };
     Router::new().route("/mcp", any(serve))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::manifest;
+
+    #[test]
+    fn txn_errors_map_to_client_statuses() {
+        let conflict = SqlError::Storage(storage::Error::TxnConflict {
+            table: "t".into(),
+            detail: "changed".into(),
+        });
+        assert_eq!(status_of(&conflict), StatusCode::CONFLICT);
+        let exists = SqlError::Storage(storage::Error::Manifest(manifest::Error::Conflict {
+            table: "t".into(),
+            detail: "already exists".into(),
+        }));
+        assert_eq!(status_of(&exists), StatusCode::BAD_REQUEST);
+        let budget = SqlError::Storage(storage::Error::TxnBudgetExceeded {
+            limit: 1,
+            used: 1,
+            requested: 1,
+        });
+        assert_eq!(status_of(&budget), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(
+            status_of(&SqlError::ReadOnly("x".into())),
+            StatusCode::FORBIDDEN
+        );
+    }
 }
