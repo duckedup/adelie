@@ -14,11 +14,12 @@ sharpest tell that this line has been crossed is an **edited test**: if a pre-ex
 to change for the refactor to pass, the refactor changed behaviour and is wearing a refactor's
 clothes. Stop and say so.
 
-1. **Preflight, then the control run.** SKILL.md's preflight has already run. Before you touch
-   anything, get the tree green and record it: `adelie-check lanes --paths <scope>` names the
-   lanes, run them, keep the output. This is the control. A refactor's whole claim is "the same
-   tests pass", which is worth nothing if nobody checked they passed first. Note anything
-   already red — you are not fixing it here, and it must not be mistaken for your damage later.
+1. **Preflight, then the control.** SKILL.md's preflight has already run. A refactor's whole claim
+   is "the same tests pass", which is worth nothing unless they passed first. The control is CI on
+   `main`: `gh run list --branch main --workflow ci.yml -L 1 --json conclusion,headSha,url`, at
+   the commit you branched from. `adelie-check lanes --paths <scope>` names the jobs that cover
+   the scope. Note any job already red: you are not fixing it here, and it must not be mistaken
+   for your damage later. Run nothing locally.
 2. **Sweep.** `Workflow({ scriptPath: ".claude/skills/adelie/sweep.workflow.js",
    args: { mode: "simplify", scope, perLens: 2 } })`
    Five opus lenses read the codebase in parallel — literal duplication, the same behaviour
@@ -55,8 +56,8 @@ clothes. Stop and say so.
 7. **Implement** — `lanes/implement.md`, unchanged, sonnet agents in worktrees. Its step 5
    (fails-without-fix) does not apply, since nothing here fixes a bug. Its step 6 does, twice
    over: refactors are where out-of-scope hunks ride along.
-8. **Prove nothing moved.** Re-run step 1's lanes on the merged tree and diff the result
-   against the control. Then, specifically:
+8. **Prove nothing moved.** CI proves it: **Ship** step 7 watches the PR's checks, and every job
+   green on the control must be green on the PR. Before that, read the diff:
    - `git diff --stat main...HEAD` — is it net negative, and does the file list match the
      blueprints?
    - `git diff main...HEAD -- tests/ src/**/tests.rs` and any `#[cfg(test)]` hunk — **every

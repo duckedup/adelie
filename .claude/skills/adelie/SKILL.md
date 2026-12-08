@@ -40,7 +40,9 @@ open `lanes/<name>.md` and follow it.
 | `review` | `lanes/review.md` |
 | `ship` | `lanes/ship.md` |
 | `fleet` | `lanes/fleet.md` |
-| anything else | **Full pipeline**: `lanes/spec.md` → scope gate → architect review → plan gate → `lanes/implement.md` → `lanes/review.md` → `lanes/ship.md` (never ask; see Ship) |
+| `fix-ci` | `lanes/fix-ci.md`: make the branch's PR green (Ship's checks watch runs it too) |
+| `address-feedback` | `lanes/address-feedback.md`: work the PR's review threads (Ship's PR watch runs it too) |
+| anything else | **Full pipeline**: `lanes/spec.md` → scope gate → architect review → plan gate → `lanes/implement.md` → `lanes/review.md` → `lanes/ship.md` → CI watch (**Fix CI**) → PR watch (**Address feedback**) → merge (never ask; see Ship) |
 
 Paths are relative to `.claude/skills/adelie/`. The rest of `$ARGUMENTS` is the target: an
 issue number (`#42`), **several issue numbers**, a PR number (review only), a path, or a
@@ -136,14 +138,25 @@ blocked. `lanes/spec.md` step 4 has the reasoning and the naming.
   reads it, each of which is being graded against it. So construct the counterfactual for each
   criterion *before* the scope gate, and when one has no failing mode say so, fix the ticket,
   and ship the criterion that does.
-- **Verification is CI's job, not this session's.** Do not run `just ci`, `just ci-cli`,
-  `test-e2e` or Miri locally. `adelie-check lanes` is a coverage map — which CI
-  jobs touch which files — not a list of commands. **Ship** pushes, watches the checks, and
-  fixes what goes red. Two exceptions, both narrow: `adelie-check laws`, which CI does not run,
-  and a fails-without-fix counterfactual, which is one targeted test on a **committed** tree.
-  The reason is that a local run is evidence only about a tree nobody was writing to, and this
-  pipeline writes constantly — merging patches, reverting a file to mutate it, formatting. A
-  lane overlapping any of that can hang or go red for something nowhere in the diff, and the
-  debugging is a detour into a machine-local artefact. A clean checkout is CI's whole point.
+- **Verification is CI's job, not this session's.** Nothing in this skill builds, tests or runs a
+  lane locally: no `just ci`, `just test`, `just ci-full`, `just miri` or `cargo test`,
+  and no agent it spawns does either. `adelie-check lanes` is a coverage map (which CI jobs touch
+  which files), not a list of commands. Every check CI can run is CI's:
+  - The fails-without-fix counterfactual is a red-first commit on the PR (**Ship** step 4).
+  - The acceptance criteria are mapped to tests by **Review**. **Ship** confirms in CI's log that
+    each one ran and passed.
+  - A red check is fixed from CI's log and pushed (**Fix CI**). The push is the test of the fix.
+
+  The exceptions run no tests: `adelie-check laws` (CI's `adelie-check laws` job runs it too, and
+  running it first saves a round), `cargo fmt`, and the optimize lane's measurements. The reason is
+  that a local run is evidence only about a tree nobody was writing to, and this pipeline writes
+  constantly: merging patches, formatting. A run overlapping any of that can hang or go red for
+  something nowhere in the diff, and debugging it is a detour into a machine-local artefact. A clean
+  checkout is CI's whole point.
+- **The user's voice is theirs.** Never post prose to a PR thread, or a PR comment
+  on your own initiative: it goes out under the user's name. Reactions and resolving a thread need
+  no permission. Everything else is reported in chat, and a reply that genuinely needs words is
+  asked first, with one `AskUserQuestion` quoting the draft verbatim. A PR body and commit messages
+  written at **Ship** are outside this rule.
 - Peers get worktrees under `.claude/worktrees/`, never a shared tree and never a fresh clone.
   Prune them when the ticket ships.

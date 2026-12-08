@@ -35,23 +35,25 @@ worse than none, since `scope` would then review against the wrong requirements.
    skeptic scoring confidence 0–100 — one asking all the refutation questions at `medium`,
    three with different failure modes (misreading, prior art, reproduction) at `high`, where
    the **median** decides. Only ≥80 survives.
-4. **The criteria pass runs it, rather than reading it.** With `issues` set, a fresh-context
-   agent takes each acceptance criterion, demonstrates it with a command it actually runs
-   (a test, the real binary, `just test-e2e`), and pastes the output — the denial criteria
-   especially, the ones a happy-path test never touches. It comes back as `unmet`, and a
-   criterion nobody could demonstrate sends the work back; it does not become a note in the
-   PR. Whatever wrote the code is the worst judge of whether it meets the ticket.
+4. **The criteria pass maps every criterion to the test that asserts it.** With `issues` set, a
+   fresh-context agent takes each acceptance criterion and names the test that asserts it, with the
+   CI job and step that runs it. It also constructs the counterfactual: what would that assertion
+   see without the change? It runs nothing: CI is the verifier, and **Ship** step 7 confirms in
+   CI's log that each named test ran and passed. A criterion with no test whose assertion fails
+   without the change comes back `unmet`. Pay most attention to the denial criteria, the ones a
+   happy-path test never touches. An `unmet` criterion sends the work back for its test; it does
+   not become a note in the PR. Whatever wrote the code is the worst judge of whether it meets the
+   ticket.
 5. **Report** the law violations plus the confirmed findings with `ReportFindings`, most
-   severe first, and list any `unmet` criteria beside them. Say plainly when nothing
+   severe first, and list any `unmet` criteria beside them. Keep the criterion-to-test map:
+   **Ship** prints it in its summary and checks it against CI's log. Say plainly when nothing
    survived — that is a real result.
 6. **Act on it.** Apply the straightforward fixes. Surface anything material rather than
    quietly deciding it: a finding that changes the approach, contradicts the issue, or is a
    judgment call. A finding that reveals the **ticket** was wrong is worth saying out loud —
    this is the cheapest moment to learn the plan was off, and which to fix is the user's call.
-7. **Do not re-verify locally.** Fixes ride to CI with everything else; `adelie-check lanes`
-   says which jobs will cover them, and **Ship** step 7 watches those jobs. The exception is
-   the same one Implement carries: a counterfactual no check can run for you, which is one
-   targeted test on a committed tree, not a lane.
+7. **Do not re-verify locally.** Fixes ride to CI with everything else. `adelie-check lanes` says
+   which jobs will cover them, and **Ship** step 7 watches those jobs.
 8. `--fix`: apply the findings to the working tree and stop there.
    `--comment`: post them as PR comments, citing code by permalink with the full commit SHA
    (`https://github.com/duckedup/adelie/blob/<sha>/<path>#L10-L15` — a `$(git rev-parse)`

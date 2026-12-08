@@ -91,26 +91,19 @@ mechanical ones, so do not re-report those; use them to judge intent:
 - Every MCP tool compiles to the same typed API as SQL; no second execution path (SPEC §11).
 - Never put session links in commit messages or PR bodies.`
 
-// Found in nidus (nidus-jni): agents share ONE checkout with the coordinator, which may be running the
-// verification lanes concurrently. A temporary edit that is reverted still fails that run,
-// and leaves no trace to diagnose it by — so the recipe has to be in the prompt.
-const NO_MUTATION = `YOU SHARE ONE CHECKOUT with the coordinator, which may be running the verification lanes
-(\`just ci\`, \`just miri\`, the e2e binary) right now. Never write a tracked file in it —
-not even temporarily and reverted. In nidus a skeptic once added a \`#[test]\` to a source file,
-ran it, and reverted it; a concurrent lane failed on a test attributable to
-nothing in the diff, and by the time anyone looked the file was byte-identical to HEAD again.
+// CI is the only verifier (SKILL.md). A local build or test is evidence about a tree CI does not
+// have, and agents share ONE checkout with the coordinator: in nidus (nidus-jni) a skeptic added a
+// \`#[test]\`, ran it and reverted it, and a concurrent run failed on nothing in the diff.
+const NO_MUTATION = `READ ONLY. Never write a tracked file in this checkout, not even temporarily and reverted,
+and do not build, test or run anything: no \`cargo\`, no \`just\`, no binary. CI is the only
+verifier, and the coordinator shares this checkout with you.
 
-Fine here: reading anything, \`cargo test\`/\`cargo run\`/\`cargo clippy\` of the code AS IT
-STANDS, and \`gh\`/\`bd\`/\`git\` queries.
+Fine here: reading anything, and \`gh\`/\`bd\`/\`git\` queries, including CI's logs for this branch
+(\`gh run list --branch <branch>\`, \`gh run view <id> --log\`).
 
-To run CHANGED code — a probe, a temporary test, an edit-and-rerun — copy it out first:
-\`\`\`
-git worktree add /tmp/rv-<something-unique> HEAD
-${cfg.diffCmd} | git -C /tmp/rv-<something-unique> apply   # only for an uncommitted target
-\`\`\`
-then edit and run inside that worktree, and \`git worktree remove --force\` it when done.
-Running the code is worth this: a defect confirmed by execution scores far above one argued
-from reading. Just never confirm it in the shared tree.`
+Confirm a defect by construction: name the concrete input, state or interleaving, and trace it
+through the real code line by line. When only execution would settle it, say which test would
+show it, with its assertion. That test goes in the PR and CI runs it.`
 
 const issues = (cfg.issues || []).filter(Boolean)
 const issueList = issues.join(', ')
@@ -379,8 +372,9 @@ const confirmed = all.filter(f => f.confidence >= 80).sort((a, b) => b.confidenc
 
 log(`${all.length} candidate finding(s), ${confirmed.length} survived verification at >=80 confidence`)
 
-// The lenses above all read code. This one RUNS it: whatever wrote the change is the worst
-// judge of whether it meets the ticket, and a criterion nobody demonstrated is not done.
+// The lenses above read code for defects. This one reads it for coverage: whatever wrote the change
+// is the worst judge of whether it meets the ticket, and a criterion no test asserts is not done.
+// It maps each criterion to the test that asserts it; Ship confirms in CI's log that the test ran.
 const CRITERIA_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -392,12 +386,13 @@ const CRITERIA_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['criterion', 'demonstrated', 'how'],
+        required: ['criterion', 'covered', 'test', 'why'],
         properties: {
           criterion: { type: 'string', description: 'Quoted from the ticket' },
-          demonstrated: { type: 'boolean' },
-          how: { type: 'string', description: 'The command actually run, or why it could not be' },
-          evidence: { type: 'string', description: 'The output that shows it, trimmed' },
+          covered: { type: 'boolean', description: 'A test asserts it, and the assertion fails without the change' },
+          test: { type: 'string', description: 'The test as cargo prints it (module::path::name), or empty' },
+          ci_job: { type: 'string', description: 'The ci.yml job and step that runs it, e.g. "test / default build"' },
+          why: { type: 'string', description: 'What the assertion checks, and what it would see without the change; or why no test covers it' },
         },
       },
     },
@@ -413,28 +408,30 @@ this code; do not take its word for anything.
 
 1. Read the ticket: \`bd show ${id}\`, and \`bd comments ${id}\`.
 2. Read what actually landed: ${cfg.diffCmd}.
-3. Take the acceptance criteria one at a time and DEMONSTRATE each by running something —
-   the test that covers it (\`cargo test --features <needed> <filter>\`), the real binary
-   (\`cargo run --features cli -- …\`), or \`just test-e2e <filter>\`. Quote the criterion,
-   give the command you ran, and paste the few lines of output that show the result.
-   Pay particular attention to the criteria about what must NOT happen — a refusal, an
-   error, a flag that must not be honoured. Those are the ones a happy-path test misses.
-4. A criterion you cannot demonstrate is \`demonstrated: false\` with the reason. Do not
-   mark one demonstrated because the code looks like it would work, and do not soften a
-   criterion to fit what shipped.
+3. Take the acceptance criteria one at a time and find the test that ASSERTS each one. Quote
+   the criterion, name the test as cargo prints it (\`e2e::cli::migrate_dry_run_writes_nothing\`),
+   and name the CI job and step that runs it (\`.github/workflows/ci.yml\`: the lean step of
+   \`test\` compiles no \`src/cli\`, \`src/mcp\` or \`src/server\` code; the default step does).
+4. Construct the counterfactual for each: what would this assertion see if the change were
+   absent? A test that would still pass, or that asserts only that something ran ("the store
+   opened", "the command exited 0"), does not cover its criterion. Pay most attention to the
+   criteria about what must NOT happen: a refusal, an error, a flag that must not be honoured.
+   Those are the ones a happy-path test misses.
+5. A criterion with no covering test is \`covered: false\`, with the reason. Do not mark one
+   covered because the code looks like it would work, and do not soften a criterion to fit what
+   shipped.
+6. A \`#[cfg_attr(miri, ignore)]\` is fine; any other \`#[ignore]\`, or a feature the job never
+   builds, means CI never runs it, so the criterion is not covered.
 
-${NO_MUTATION}
-
-Build with the features the code needs (\`--features cli\`, \`memory\`, \`mcp\`) — \`just ci\`
-compiles the pure library only, so a criterion about the binary needs its own feature flag.`,
+${NO_MUTATION}`,
       { label: `criteria:${id}`, phase: 'Criteria', schema: CRITERIA_SCHEMA },
     ))))
       .filter(Boolean)
   : []
 
-const unmet = criteria.flatMap(c => (c.criteria || []).filter(x => !x.demonstrated).map(x => ({ issue: c.issue, ...x })))
+const unmet = criteria.flatMap(c => (c.criteria || []).filter(x => !x.covered).map(x => ({ issue: c.issue, ...x })))
 if (issues.length) {
-  log(`${criteria.flatMap(c => c.criteria || []).length} acceptance criterion/criteria checked, ${unmet.length} not demonstrated`)
+  log(`${criteria.flatMap(c => c.criteria || []).length} acceptance criterion/criteria checked, ${unmet.length} not covered by a test`)
 }
 
 return {

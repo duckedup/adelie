@@ -79,11 +79,15 @@ A bug you find while working is fixed in the same PR, not filed for later (D0010
 
 ## Build & test
 
+**CI is the verifier.** Agents do not run tests, lanes or Miri locally: push, and watch the PR's
+checks (`.github/workflows/ci.yml`). A local run is evidence about a tree CI does not have. The
+recipes below are what CI runs, and what a human may run by hand:
+
 ```bash
 just ci        # fmt-check + clippy (-D warnings) + test, lean library build
 just test      # tests, lean library build (--no-default-features)
 just lint      # clippy only        just fmt   # format
-just ci-full   # also the default build (CLI, MCP, HTTP): run it for surface code
+just ci-full   # also the default build (CLI, MCP, HTTP)
 just miri      # UB check (nightly)
 ```
 
@@ -107,13 +111,14 @@ Rust 1.100, pinned in `rust-toolchain.toml`. Edition 2024. `#![deny(unsafe_code)
 Work is not complete until both pushes succeed:
 
 1. Fix the bugs you found (D0010); file issues only for new work; close finished work.
-2. Run the quality gates for what changed.
-3. Push both:
+2. Push both:
    ```bash
    bd dolt push
    git pull --rebase && git push
    git status                   # must show "up to date with origin"
    ```
+3. Watch the PR's checks until they are green, and fix what goes red. CI runs the quality gates;
+   do not run them locally.
 
 ## Non-interactive shell commands
 
