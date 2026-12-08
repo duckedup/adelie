@@ -58,7 +58,7 @@ fi
 
 while :; do
   if [ "$mode" = checks ]; then
-    if line=$(gh pr view "$pr" --json state,statusCheckRollup -q "$ROLLUP_Q" 2>/dev/null); then
+    if line=$(gh pr view "$pr" --json state,headRefOid,statusCheckRollup -q "$ROLLUP_Q" 2>/dev/null); then
       errors=0
       # shellcheck disable=SC2086
       set -- $line
