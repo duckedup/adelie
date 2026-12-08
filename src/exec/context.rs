@@ -70,7 +70,7 @@ impl MemoryBudget {
         let limit = self.limit;
         match self
             .used
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
                 used.checked_add(bytes).filter(|&next| next <= limit)
             }) {
             Ok(prev) => {
@@ -89,7 +89,7 @@ impl MemoryBudget {
     /// this stays safe if rounding ever does).
     fn shrink(&self, bytes: usize) {
         self.used
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
                 Some(used.saturating_sub(bytes))
             })
             .expect("the closure above always returns Some");

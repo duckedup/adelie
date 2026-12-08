@@ -197,8 +197,13 @@ impl Sink for HashAggregateSink {
                 t
             } else {
                 let t = self.groups;
-                for k in 0..self.group_by.len() {
-                    self.keys[k].push(other.keys[k][g].clone());
+                for (dst, src) in self
+                    .keys
+                    .iter_mut()
+                    .zip(&other.keys)
+                    .take(self.group_by.len())
+                {
+                    dst.push(src[g].clone());
                 }
                 self.map.insert(key_buf.clone(), t);
                 self.groups += 1;

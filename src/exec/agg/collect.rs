@@ -76,11 +76,11 @@ impl GroupsAccumulator for ListAggAccumulator {
         ensure_len(&mut this.states, total_groups, Vec::new());
         let list_ty = DataType::list(this.elem_ty.clone()).expect("elem type is never LIST");
         let mut builder = ColumnBuilder::new(list_ty);
-        for g in 0..total_groups {
-            if this.states[g].is_empty() {
+        for state in this.states.iter().take(total_groups) {
+            if state.is_empty() {
                 builder.push(&Value::Null)?;
             } else {
-                let elems: Vec<Value> = this.states[g]
+                let elems: Vec<Value> = state
                     .iter()
                     .map(|e| e.clone().unwrap_or(Value::Null))
                     .collect();
@@ -460,8 +460,7 @@ impl GroupsAccumulator for HistogramAccumulator {
         let mut this = *self;
         ensure_len(&mut this.states, total_groups, BTreeMap::new());
         let mut values = Vec::with_capacity(total_groups);
-        for g in 0..total_groups {
-            let map = &this.states[g];
+        for map in this.states.iter().take(total_groups) {
             if map.is_empty() {
                 values.push(Value::Null);
                 continue;
