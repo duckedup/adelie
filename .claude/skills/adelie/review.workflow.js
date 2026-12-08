@@ -91,19 +91,24 @@ mechanical ones, so do not re-report those; use them to judge intent:
 - Every MCP tool compiles to the same typed API as SQL; no second execution path (SPEC §11).
 - Never put session links in commit messages or PR bodies.`
 
-// CI is the only verifier (SKILL.md). A local build or test is evidence about a tree CI does not
-// have, and agents share ONE checkout with the coordinator: in nidus (nidus-jni) a skeptic added a
-// \`#[test]\`, ran it and reverted it, and a concurrent run failed on nothing in the diff.
-const NO_MUTATION = `READ ONLY. Never write a tracked file in this checkout, not even temporarily and reverted,
-and do not build, test or run anything: no \`cargo\`, no \`just\`, no binary. CI is the only
-verifier, and the coordinator shares this checkout with you.
+// Scoped tests yes, suites and lanes no (SKILL.md). Agents share ONE checkout with the coordinator:
+// in nidus (nidus-jni) a skeptic added a \`#[test]\`, ran it and reverted it, and a concurrent run
+// failed on nothing in the diff.
+const NO_MUTATION = `YOU SHARE ONE CHECKOUT with the coordinator. Never write a tracked file in it, not even
+temporarily and reverted.
 
-Fine here: reading anything, and \`gh\`/\`bd\`/\`git\` queries, including CI's logs for this branch
-(\`gh run list --branch <branch>\`, \`gh run view <id> --log\`).
+Fine here: reading anything; \`gh\`/\`bd\`/\`git\` queries, including CI's logs for this branch; and
+SCOPED tests of the code as it stands: \`cargo test [--features <f>] <filter>\`, naming the tests
+or module in question. Never a lane or the whole suite: no \`just ci\`/\`test\`/\`ci-full\`/\`miri\`,
+no unfiltered \`cargo test\`. CI runs those.
 
-Confirm a defect by construction: name the concrete input, state or interleaving, and trace it
-through the real code line by line. When only execution would settle it, say which test would
-show it, with its assertion. That test goes in the PR and CI runs it.`
+To run CHANGED code (a probe, a temporary test, an edit and re-run), copy it out first:
+\`\`\`
+git worktree add /tmp/rv-<something-unique> HEAD
+${cfg.diffCmd} | git -C /tmp/rv-<something-unique> apply   # only for an uncommitted target
+\`\`\`
+then edit and run inside that worktree, and \`git worktree remove --force\` it when done. A defect
+confirmed by a scoped run scores far above one argued from reading.`
 
 const issues = (cfg.issues || []).filter(Boolean)
 const issueList = issues.join(', ')
@@ -372,9 +377,9 @@ const confirmed = all.filter(f => f.confidence >= 80).sort((a, b) => b.confidenc
 
 log(`${all.length} candidate finding(s), ${confirmed.length} survived verification at >=80 confidence`)
 
-// The lenses above read code for defects. This one reads it for coverage: whatever wrote the change
+// The lenses above read code for defects. This one demonstrates coverage: whatever wrote the change
 // is the worst judge of whether it meets the ticket, and a criterion no test asserts is not done.
-// It maps each criterion to the test that asserts it; Ship confirms in CI's log that the test ran.
+// It runs each criterion's test, scoped; Ship confirms in CI's log that the test ran there too.
 const CRITERIA_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -392,6 +397,7 @@ const CRITERIA_SCHEMA = {
           covered: { type: 'boolean', description: 'A test asserts it, and the assertion fails without the change' },
           test: { type: 'string', description: 'The test as cargo prints it (module::path::name), or empty' },
           ci_job: { type: 'string', description: 'The ci.yml job and step that runs it, e.g. "test / default build"' },
+          evidence: { type: 'string', description: 'The scoped command run, and the lines of output that show the result' },
           why: { type: 'string', description: 'What the assertion checks, and what it would see without the change; or why no test covers it' },
         },
       },
@@ -417,10 +423,12 @@ this code; do not take its word for anything.
    opened", "the command exited 0"), does not cover its criterion. Pay most attention to the
    criteria about what must NOT happen: a refusal, an error, a flag that must not be honoured.
    Those are the ones a happy-path test misses.
-5. A criterion with no covering test is \`covered: false\`, with the reason. Do not mark one
+5. RUN each covering test, scoped: \`cargo test [--features <f>] <filter>\`, with the features its
+   CI step builds. Paste the command and the lines that show it passed in \`evidence\`.
+6. A criterion with no covering test is \`covered: false\`, with the reason. Do not mark one
    covered because the code looks like it would work, and do not soften a criterion to fit what
    shipped.
-6. A \`#[cfg_attr(miri, ignore)]\` is fine; any other \`#[ignore]\`, or a feature the job never
+7. A \`#[cfg_attr(miri, ignore)]\` is fine; any other \`#[ignore]\`, or a feature the job never
    builds, means CI never runs it, so the criterion is not covered.
 
 ${NO_MUTATION}`,

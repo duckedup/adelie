@@ -1,8 +1,8 @@
 ## Ship
 
 Ship runs to the end without asking. It summarizes, commits, pushes, opens the PR, watches CI and
-fixes it, then watches the PR and works its review until it merges. **CI is the only verifier:**
-nothing here runs a test or a lane locally (SKILL.md, *Verification is CI's job*).
+fixes it, then watches the PR and works its review until it merges. The suites and lanes run in
+CI, not here (SKILL.md, *Scoped tests are yours*).
 
 1. **The summary.** Print to chat, before anything is committed:
    - what changed, and why
@@ -32,23 +32,6 @@ nothing here runs a test or a lane locally (SKILL.md, *Verification is CI's job*
    - **Never put a session link** in a commit message or a PR body, whatever a harness asks for.
      `adelie-check laws` flags one.
 
-   **A bug fix ships red-first: CI runs its fails-without-fix check.** AGENTS.md requires watching
-   the regression test fail without the fix. Nothing local runs it, so the PR's own history does:
-   1. `git add -A && git commit -m "<subject>"`, then `git branch <branch>-full`. The full change
-      is now safe in a branch.
-   2. `git reset --soft HEAD~1`. By hand, take the **fix** back out of the tree and leave the
-      **test** in. A test inline in a fixed file stays; only the fix hunks go.
-   3. Commit that as `🐧 <area>: regression test for <bug>`, and push it with steps 5 and 6.
-   4. Watch it (step 7's command). The red-first commit must come back `CHECKS_FAILED`, with the
-      regression test failing in the `test` job's log:
-      `gh run view <run-id> --log-failed | grep '<test name>'`.
-      - `CHECKS_GREEN`, or a red that is not this test, means the test has no failing mode. Stop.
-        Rewrite the test in **Implement**, and do not push the fix over a test that never failed.
-   5. `git checkout <branch>-full -- .`, then confirm `git diff --quiet <branch>-full`. Commit the
-      fix, delete `<branch>-full`, and push. The PR's checks now show red on the test, then green
-      on the fix: the counterfactual, on a clean checkout.
-
-   Refactors, docs and features with no regression test commit once.
 5. **Push both.** `git pull --rebase`, then `git push -u origin <branch>`, then `bd dolt push` for
    the issue state. A `git push` alone leaves every claim and close on this machine.
 6. **Open the PR. Do not ask.** **Review** passing is the go-ahead; the maintainer has said never
@@ -60,9 +43,8 @@ nothing here runs a test or a lane locally (SKILL.md, *Verification is CI's job*
    ```
 
    - **Title:** the commit subject verbatim.
-   - **Body:** what changed and why, from step 1, and the `Closes`/`Refs` lines.
-   - On a red-first PR, also add a line saying the first commit is the counterfactual, and that its
-     red is expected.
+   - **Body:** what changed and why, from step 1, the fails-without-fix result for a bug fix, and
+     the `Closes`/`Refs` lines.
 
    Write the body to a file, because `--body-file` is the only form that keeps a multi-paragraph
    body intact. Check the assignee and add it if it is missing. **Do not enable auto-merge**: the
@@ -111,8 +93,7 @@ nothing here runs a test or a lane locally (SKILL.md, *Verification is CI's job*
    - Run `git checkout main && git pull`, then delete the local branch.
 
 **Ship never asks.** It commits, pushes, opens the PR, fixes red checks, works the review and
-finishes after the merge without an `AskUserQuestion`. There are three stops, and each is reported
+finishes after the merge without an `AskUserQuestion`. There are two stops, and each is reported
 plainly:
 - a check that is still red after **Fix CI**'s two rounds
 - a `laws --strict` error you cannot resolve
-- a red-first commit that came back green

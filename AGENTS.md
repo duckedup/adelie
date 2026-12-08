@@ -79,9 +79,10 @@ A bug you find while working is fixed in the same PR, not filed for later (D0010
 
 ## Build & test
 
-**CI is the verifier.** Agents do not run tests, lanes or Miri locally: push, and watch the PR's
-checks (`.github/workflows/ci.yml`). A local run is evidence about a tree CI does not have. The
-recipes below are what CI runs, and what a human may run by hand:
+**Scoped tests locally, suites in CI.** Agents run the tests that cover their change by name
+(`cargo test [--features <f>] <filter>`), never a lane or the whole suite: push, and watch the PR's
+checks (`.github/workflows/ci.yml`). The recipes below are what CI runs, and what a human may run
+by hand:
 
 ```bash
 just ci        # fmt-check + clippy (-D warnings) + test, lean library build
@@ -118,7 +119,7 @@ Work is not complete until both pushes succeed:
    git status                   # must show "up to date with origin"
    ```
 3. Watch the PR's checks until they are green, and fix what goes red. CI runs the quality gates;
-   do not run them locally.
+   locally, run only the tests scoped to your change.
 
 ## Non-interactive shell commands
 

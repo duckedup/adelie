@@ -19,7 +19,7 @@ clothes. Stop and say so.
    `main`: `gh run list --branch main --workflow ci.yml -L 1 --json conclusion,headSha,url`, at
    the commit you branched from. `adelie-check lanes --paths <scope>` names the jobs that cover
    the scope. Note any job already red: you are not fixing it here, and it must not be mistaken
-   for your damage later. Run nothing locally.
+   for your damage later. Run no lanes locally.
 2. **Sweep.** `Workflow({ scriptPath: ".claude/skills/adelie/sweep.workflow.js",
    args: { mode: "simplify", scope, perLens: 2 } })`
    Five opus lenses read the codebase in parallel — literal duplication, the same behaviour

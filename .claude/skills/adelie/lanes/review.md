@@ -35,15 +35,15 @@ worse than none, since `scope` would then review against the wrong requirements.
    skeptic scoring confidence 0–100 — one asking all the refutation questions at `medium`,
    three with different failure modes (misreading, prior art, reproduction) at `high`, where
    the **median** decides. Only ≥80 survives.
-4. **The criteria pass maps every criterion to the test that asserts it.** With `issues` set, a
-   fresh-context agent takes each acceptance criterion and names the test that asserts it, with the
-   CI job and step that runs it. It also constructs the counterfactual: what would that assertion
-   see without the change? It runs nothing: CI is the verifier, and **Ship** step 7 confirms in
-   CI's log that each named test ran and passed. A criterion with no test whose assertion fails
-   without the change comes back `unmet`. Pay most attention to the denial criteria, the ones a
-   happy-path test never touches. An `unmet` criterion sends the work back for its test; it does
-   not become a note in the PR. Whatever wrote the code is the worst judge of whether it meets the
-   ticket.
+4. **The criteria pass demonstrates each criterion with the test that asserts it.** With `issues`
+   set, a fresh-context agent takes each acceptance criterion and finds the test that asserts it. It
+   constructs the counterfactual: what would that assertion see without the change? Then it runs
+   that test, scoped (`cargo test [--features <f>] <filter>`), and pastes the result. It names the
+   CI job and step that will run the test, and **Ship** step 7 confirms in CI's log that it did.
+   A criterion with no test whose assertion fails without the change comes back `unmet`. Pay most
+   attention to the denial criteria, the ones a happy-path test never touches. An `unmet` criterion
+   sends the work back for its test; it does not become a note in the PR. Whatever wrote the code
+   is the worst judge of whether it meets the ticket.
 5. **Report** the law violations plus the confirmed findings with `ReportFindings`, most
    severe first, and list any `unmet` criteria beside them. Keep the criterion-to-test map:
    **Ship** prints it in its summary and checks it against CI's log. Say plainly when nothing

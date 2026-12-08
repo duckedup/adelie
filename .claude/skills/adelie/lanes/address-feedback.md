@@ -79,7 +79,7 @@ words is reported to the user in chat. A reply is posted only as text the user a
    left for the user leaves the review unreacted.
 
    A change that alters behaviour owes its test, as in **Implement**. A bug a reviewer found owes
-   the red-first check in **Ship** step 4.
+   the fails-without-fix check in **Implement** step 5. Run the tests you touched by name.
 7. **Report.** What changed and why, per item. Name every thread left open and why it is the
    user's to answer. That list is the handoff, and the only place a disagreement gets voiced.
 8. **Checks, commit and push.** Feedback fixes and a CI fix ride in one push.

@@ -180,8 +180,8 @@ parallel without touching each other's files. Rules:
 - One unit owns one directory (or one file set); units in the same group MUST be file-disjoint.
 - Put a unit in a later group only when it genuinely depends on an earlier one's code.
 - Each unit's \`ci_jobs\` names the \`.github/workflows/ci.yml\` jobs and steps that will cover it
-  (e.g. "test / default build", "clippy / lean", "Miri", "bench"). Nothing runs them locally: CI is
-  the only verifier. The lean steps compile no src/cli, src/server or src/mcp code; only the default
+  (e.g. "test / default build", "clippy / lean", "Miri", "bench"). CI runs them; no unit runs a
+  lane locally. The lean steps compile no src/cli, src/server or src/mcp code; only the default
   steps do, so a surface unit must name them.
 - Flag anything that must stay in ONE unit because splitting it would break the build.
 

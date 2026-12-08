@@ -9,9 +9,10 @@ start from the checks that line named, and step 5 commits, pushes and re-arms th
 offering. It gets **two rounds**. If the checks are still red after the second, stop and hand the
 failures to the user rather than grinding.
 
-**CI is the only verifier, here as everywhere.** Read the failure from CI's log, fix it, and push.
-Do not reproduce it with a local lane: a local run is evidence about a tree CI does not have
-(SKILL.md, *Verification is CI's job*). The push is the test of the fix.
+**Reproduce the failing test, not the lane.** Read the failure from CI's log, then run the failing
+test by name (`cargo test [--features <f>] <filter>`), with the features of the step that failed.
+Never re-run the whole job locally (SKILL.md, *Scoped tests are yours*). A fix you could not
+reproduce is a guess, so label it as one when you report it.
 
 1. **Find the PR and read the checks.**
    ```bash
@@ -51,9 +52,9 @@ Do not reproduce it with a local lane: a local run is evidence about a tree CI d
      re-arm the watch.
    - A first-ever run of a job is the likeliest place for a latent problem to surface rather than a
      new one. Weigh that before blaming the diff.
-4. **Fix it.** Follow AGENTS.md. `cargo fmt` for a formatting failure, and `adelie-check laws` for a
-   laws failure, are fine to run locally: they rewrite or read files and run no tests. Nothing else
-   runs here.
+4. **Fix it, and re-run the failing test by name.** Follow AGENTS.md. For a formatting failure,
+   run `cargo fmt`; for a laws failure, `adelie-check laws`. A Miri or build-budget failure has no
+   scoped reproduction: fix it from the log, and let the push test it.
 5. **Report, commit and push.** Report what failed, why, and what you changed.
 
    **On autopilot**, or when **Address feedback** is holding uncommitted work: do not offer. Commit

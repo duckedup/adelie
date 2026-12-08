@@ -138,21 +138,21 @@ blocked. `lanes/spec.md` step 4 has the reasoning and the naming.
   reads it, each of which is being graded against it. So construct the counterfactual for each
   criterion *before* the scope gate, and when one has no failing mode say so, fix the ticket,
   and ship the criterion that does.
-- **Verification is CI's job, not this session's.** Nothing in this skill builds, tests or runs a
-  lane locally: no `just ci`, `just test`, `just ci-full`, `just miri` or `cargo test`,
-  and no agent it spawns does either. `adelie-check lanes` is a coverage map (which CI jobs touch
-  which files), not a list of commands. Every check CI can run is CI's:
-  - The fails-without-fix counterfactual is a red-first commit on the PR (**Ship** step 4).
-  - The acceptance criteria are mapped to tests by **Review**. **Ship** confirms in CI's log that
-    each one ran and passed.
-  - A red check is fixed from CI's log and pushed (**Fix CI**). The push is the test of the fix.
+- **Scoped tests are yours; suites and lanes are CI's.**
+  - **Run the tests that cover your change:** `cargo test [--features <f>] <filter>`, naming the
+    tests you wrote or the module you touched. That is how you see a regression test go red
+    without its fix, how a criterion is demonstrated, and how a red CI failure is reproduced.
+  - **Never run a lane or the whole suite:** no `just ci`, `just test`, `just ci-full`,
+    `just miri`, unfiltered `cargo test`, or workspace-wide clippy. No agent this skill spawns runs
+    one either. CI runs them on a clean checkout with every feature, once.
+  - **`adelie-check lanes` is a coverage map** (which CI jobs touch which files), not a list of
+    commands.
+  - **Run a scoped test on a committed tree, or in your own worktree,** never while patches are
+    being applied. A run that overlaps a write is evidence about a tree nobody has.
 
-  The exceptions run no tests: `adelie-check laws` (CI's `adelie-check laws` job runs it too, and
-  running it first saves a round), `cargo fmt`, and the optimize lane's measurements. The reason is
-  that a local run is evidence only about a tree nobody was writing to, and this pipeline writes
-  constantly: merging patches, formatting. A run overlapping any of that can hang or go red for
-  something nowhere in the diff, and debugging it is a detour into a machine-local artefact. A clean
-  checkout is CI's whole point.
+  Running a whole suite locally proves something about one machine's features and cache, costs
+  minutes per round, and a hang or a red result for something nowhere in the diff is a detour into
+  a machine-local artefact. `adelie-check laws` and `cargo fmt` run no tests and are always fine.
 - **The user's voice is theirs.** Never post prose to a PR thread, or a PR comment
   on your own initiative: it goes out under the user's name. Reactions and resolving a thread need
   no permission. Everything else is reported in chat, and a reply that genuinely needs words is
