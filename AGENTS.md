@@ -87,7 +87,7 @@ just ci-full   # also the default build (CLI, MCP, HTTP): run it for surface cod
 just miri      # UB check (nightly)
 ```
 
-Rust 1.98, pinned in `rust-toolchain.toml`. Edition 2024. `#![deny(unsafe_code)]`.
+Rust 1.100, pinned in `rust-toolchain.toml`. Edition 2024. `#![deny(unsafe_code)]`.
 
 - **Build budget:** the lean clean build stays under 60s and the default under 120s, both
   CI-timed. A dependency that blows it, or any bundled-C crate, is a design change: issue
